@@ -1,6 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { ApiError, api } from "./api";
-import { closePane, type Layout, MAX_PANES, ONE_PANE, panesOf, parseLayout, resizeSplit, showIn, type Split, splitPane } from "./panes";
+import {
+  activeTab, addTab, closeIn, closeTab, dropOn, focusedPane, MAX_PANES, MAX_TABS, moveTab, ONE_TAB, openAddresses, panesOf,
+  parseWorkspace, patchTab, resizeSplit, reveal, type Side, type Split, splitPane, type Tab, toNewTab, type Workspace,
+} from "./panes";
 import { mergeMessages } from "./turns";
 import type { AccessStatus, ChatUpdate, Message, Position, SyncUpdate, Terminal } from "./types";
 
@@ -37,10 +40,7 @@ interface State {
   asTerminal: string[];
   /** Room for the list and panes next to each other. */
   wide: boolean;
-  layout: Layout;
-  focused: number;
-  /** The focused pane covers the others. */
-  zoomed: boolean;
+  space: Workspace;
 }
 
 const EMPTY_CHAT: Chat = { epoch: "", rev: 0, match: null, more: false, messages: [], screen: null, outgoing: [] };
@@ -56,9 +56,7 @@ let state: State = {
   selected: null,
   asTerminal: [],
   wide: wideScreen.matches,
-  layout: ONE_PANE,
-  focused: ONE_PANE.id,
-  zoomed: false,
+  space: ONE_TAB,
 };
 const listeners = new Set<() => void>();
 let revisions = { agents: 0, access: 0 };
@@ -119,11 +117,11 @@ function applyUpdate(update: SyncUpdate) {
   }
 }
 
-/** The terminals on screen: every pane on a wide one, otherwise just the open one. */
+/** The terminals on screen: every pane of the tab on a wide one, otherwise just the open one. */
 function shownAddresses(s: State): string[] {
   if (!s.wide) return s.selected ? [s.selected] : [];
-  const panes = panesOf(s.layout).filter((p) => !s.zoomed || p.id === s.focused);
-  return panes.flatMap((p) => p.address ?? []);
+  const tab = activeTab(s.space);
+  return tab.zoomed ? [focusedPane(tab).address ?? []].flat() : openAddresses(tab);
 }
 
 function position(): Position {
@@ -189,39 +187,35 @@ const addressInUrl = () => {
 };
 const urlOf = (address: string | null) => (address ? `#/t/${encodeURIComponent(address)}` : location.pathname);
 
-const LAYOUT = "panes";
+const SAVED = "tabs";
 
 /** Changes what is on screen, and follows exactly that from now on. */
-function show(patch: Partial<Pick<State, "layout" | "focused" | "zoomed" | "selected" | "wide">>) {
+function show(patch: Partial<Pick<State, "space" | "selected" | "wide">>) {
   const before = shownAddresses(state).join("\n");
   const next = { ...state, ...patch };
-  if (next.wide) next.selected = panesOf(next.layout).find((p) => p.id === next.focused)?.address ?? null;
+  if (next.wide) next.selected = focusedPane(activeTab(next.space)).address;
   const shown = shownAddresses(next);
-  set({ ...next, asTerminal: next.asTerminal.filter((a) => shown.includes(a)) });
+  const open = next.wide ? next.space.tabs.flatMap(openAddresses) : shown;
+  set({ ...next, asTerminal: next.asTerminal.filter((a) => open.includes(a)) });
   if (state.wide && addressInUrl() !== state.selected) history.replaceState(history.state, "", urlOf(state.selected));
-  if (patch.layout) {
+  if (patch.space) {
     // Each window keeps its own; a new one starts with the latest.
-    const saved = JSON.stringify(state.layout);
-    sessionStorage.setItem(LAYOUT, saved);
-    localStorage.setItem(LAYOUT, saved);
+    const saved = JSON.stringify(state.space);
+    sessionStorage.setItem(SAVED, saved);
+    localStorage.setItem(SAVED, saved);
   }
   if (shown.join("\n") !== before) resync();
 }
 
-/** The layout with `address` in view, and its pane in focus. */
-function reveal(address: string): Pick<State, "layout" | "focused"> {
-  const open = panesOf(state.layout).find((p) => p.address === address);
-  if (open) return { layout: state.layout, focused: open.id };
-  return { layout: showIn(state.layout, state.focused, address), focused: state.focused };
-}
+const showSelected = (selected: string | null) => (selected ? { selected, space: reveal(state.space, selected) } : { selected });
 
 function followUrl() {
   const selected = addressInUrl();
-  if (selected !== state.selected) show(selected ? { selected, ...reveal(selected) } : { selected });
+  if (selected !== state.selected) show(showSelected(selected));
 }
 window.addEventListener("popstate", followUrl);
 wideScreen.addEventListener("change", () =>
-  show({ wide: wideScreen.matches, ...(state.selected ? reveal(state.selected) : {}) }),
+  show({ wide: wideScreen.matches, ...showSelected(state.selected) }),
 );
 
 export function openTerminal(address: string) {
@@ -240,33 +234,40 @@ export function closeTerminal() {
   }
 }
 
+/** Changes the tab in front. */
+const showTab = (patch: Partial<Tab>) => show({ space: patchTab(state.space, state.space.active, patch) });
+
 export function focusPane(id: number) {
-  if (id !== state.focused) show({ focused: id });
+  if (id !== activeTab(state.space).focused) showTab({ focused: id });
 }
 
 export function splitFrom(id: number, dir: Split["dir"], address: string | null = null) {
-  if (panesOf(state.layout).length >= MAX_PANES) return;
-  const [layout, focused] = splitPane(state.layout, id, dir, address);
-  show({ layout, focused, zoomed: false });
+  const tab = activeTab(state.space);
+  if (panesOf(tab.layout).length >= MAX_PANES) return;
+  const [layout, focused] = splitPane(tab.layout, id, dir, address);
+  showTab({ layout, focused, zoomed: false });
 }
 
 /** Next to the focused pane, unless it is open already or that pane is free. */
 export function openBeside(address: string) {
-  const panes = panesOf(state.layout);
-  const free = panes.find((p) => p.id === state.focused)?.address === null;
-  if (free || panes.some((p) => p.address === address)) openTerminal(address);
-  else splitFrom(state.focused, "row", address);
+  const free = focusedPane(activeTab(state.space)).address === null;
+  if (free || state.space.tabs.some((t) => openAddresses(t).includes(address))) openTerminal(address);
+  else splitFrom(activeTab(state.space).focused, "row", address);
 }
 
-export function removePane(id: number) {
-  const layout = closePane(state.layout, id);
-  const panes = panesOf(layout);
-  const focused = panes.some((p) => p.id === state.focused) ? state.focused : panes[0]!.id;
-  show({ layout, focused, zoomed: false });
-}
+export const removePane = (id: number) => show({ space: closeIn(state.space, activeTab(state.space), id) });
+export const toggleZoom = (id: number) => showTab({ focused: id, zoomed: !activeTab(state.space).zoomed });
+export const resizePanes = (split: number, ratio: number) =>
+  showTab({ layout: resizeSplit(activeTab(state.space).layout, split, ratio) });
+export const dropTerminal = (address: string, pane: number, side: Side) => show({ space: dropOn(state.space, address, pane, side) });
 
-export const toggleZoom = (id: number) => show({ focused: id, zoomed: !state.zoomed });
-export const resizePanes = (split: number, ratio: number) => show({ layout: resizeSplit(state.layout, split, ratio) });
+export const selectTab = (id: number) => show({ space: { ...state.space, active: id } });
+export const removeTab = (id: number) => show({ space: closeTab(state.space, id) });
+export const reorderTab = (id: number, index: number) => show({ space: moveTab(state.space, id, index) });
+export const openInNewTab = (address: string) => show({ space: toNewTab(state.space, address) });
+export function openTab() {
+  if (state.space.tabs.length < MAX_TABS) show({ space: addTab(state.space) });
+}
 
 export function setTerminalView(address: string, on: boolean) {
   const others = state.asTerminal.filter((a) => a !== address);
@@ -327,10 +328,8 @@ export async function start() {
     // An already paired device may open the link again; then the old login still works.
     await api.login({ code: pairing[1]! }).catch(() => {});
   }
-  const layout = parseLayout(sessionStorage.getItem(LAYOUT) ?? localStorage.getItem(LAYOUT)) ?? ONE_PANE;
-  const panes = panesOf(layout);
-  state = { ...state, layout, focused: (panes.find((p) => p.address) ?? panes[0]!).id };
-  const selected = addressInUrl();
-  show(selected ? { selected, ...reveal(selected) } : {});
+  const space = parseWorkspace(sessionStorage.getItem(SAVED) ?? localStorage.getItem(SAVED)) ?? ONE_TAB;
+  state = { ...state, space };
+  show(showSelected(addressInUrl()));
   resync();
 }

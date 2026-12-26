@@ -1,8 +1,9 @@
-import { type CSSProperties, useRef } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { carriesTerminal, draggedAddress, terminalOf } from "../lib/drag";
 import { projectOf } from "../lib/format";
 import { w } from "../lib/i18n";
-import { arrange, type Rect, type Split } from "../lib/panes";
-import { focusPane, openTerminal, removePane, resizePanes, useStore } from "../lib/store";
+import { arrange, openAddresses, type Rect, type Side, type Split, type Tab } from "../lib/panes";
+import { dropTerminal, focusPane, openTerminal, removePane, resizePanes, useStore } from "../lib/store";
 import { StatusMark, useAgents } from "./AgentList";
 import { ChatView, PaneButtons } from "./ChatView";
 import { ProviderIcon } from "./ProviderIcon";
@@ -51,7 +52,8 @@ function Divider({ split, rect, box }: { split: Split; rect: Rect; box: React.Re
 }
 
 /** A pane without a terminal: pick one that isn't open yet. */
-function EmptyPane({ id, open }: { id: number; open: string[] }) {
+function EmptyPane({ id }: { id: number }) {
+  const open = useStore((s) => s.space).tabs.flatMap(openAddresses);
   const agents = useAgents().filter((t) => !open.includes(t.address));
   return (
     <div className="flex h-full flex-col">
@@ -80,45 +82,91 @@ function EmptyPane({ id, open }: { id: number; open: string[] }) {
   );
 }
 
-export function Panes() {
-  const layout = useStore((s) => s.layout);
-  const focused = useStore((s) => s.focused);
-  const zoomed = useStore((s) => s.zoomed);
+const HALVES: Record<Side, string> = {
+  center: "inset-0",
+  left: "inset-y-0 left-0 w-1/2",
+  right: "inset-y-0 right-0 w-1/2",
+  top: "inset-x-0 top-0 h-1/2",
+  bottom: "inset-x-0 bottom-0 h-1/2",
+};
+
+/** Near an edge: beside the pane there. */
+function sideAt(e: React.DragEvent): Side {
+  const { left, top, width, height } = e.currentTarget.getBoundingClientRect();
+  const x = (e.clientX - left) / width;
+  const y = (e.clientY - top) / height;
+  const [distance, side] = ([[x, "left"], [1 - x, "right"], [y, "top"], [1 - y, "bottom"]] as [number, Side][]).sort((a, b) => a[0] - b[0])[0]!;
+  return distance < 0.25 ? side : "center";
+}
+
+function TabPanes({ tab, front }: { tab: Tab; front: boolean }) {
   const terminals = useStore((s) => s.terminals);
   const box = useRef<HTMLDivElement>(null);
-  const { panes, splits } = arrange(layout);
-  const open = panes.flatMap(([p]) => p.address ?? []);
-  // Side by side in the page whatever the splits, so that splitting never rebuilds a chat. Sorted: the order must not change either.
+  const [over, setOver] = useState<{ pane: number; side: Side } | null>(null);
+  useEffect(() => {
+    const end = () => setOver(null);
+    window.addEventListener("dragend", end);
+    return () => window.removeEventListener("dragend", end);
+  }, []);
+  const { panes, splits } = arrange(tab.layout);
+  // Panes are siblings whatever the splits, in a steady order, so that splitting never rebuilds a chat.
   const sorted = panes.toSorted(([a], [b]) => a.id - b.id);
   return (
-    <div ref={box} className="relative h-full">
+    // Tabs behind stay in the page and keep their scroll positions.
+    <div ref={box} className={`absolute inset-0 ${front ? "" : "invisible"}`}>
       {sorted.map(([pane, rect]) => {
         const terminal = terminals?.find((t) => t.address === pane.address);
-        const active = pane.id === focused;
-        if (zoomed && !active) return null;
+        const active = pane.id === tab.focused;
+        const covered = tab.zoomed && !active;
         return (
           <section
             key={pane.id}
             aria-label={terminal?.title ?? w.chooseAgent}
-            style={place(zoomed ? { x: 0, y: 0, w: 1, h: 1 } : rect)}
+            style={place(tab.zoomed && active ? { x: 0, y: 0, w: 1, h: 1 } : rect)}
             data-active={active || undefined}
-            className="group/pane absolute p-[3px]"
+            className={`group/pane absolute p-[3px] ${covered ? "invisible" : ""}`}
             onPointerDownCapture={() => focusPane(pane.id)}
             onFocusCapture={() => focusPane(pane.id)}
+            onDragOver={(e) => {
+              if (!carriesTerminal(e) || (pane.address !== null && draggedAddress() === pane.address)) return;
+              e.preventDefault();
+              const side = pane.address === null ? "center" : sideAt(e);
+              if (over?.pane !== pane.id || over.side !== side) setOver({ pane: pane.id, side });
+            }}
+            onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(null)}
+            onDrop={(e) => {
+              setOver(null);
+              const address = terminalOf(e);
+              if (!address) return;
+              e.preventDefault();
+              dropTerminal(address, pane.id, sideAt(e));
+            }}
           >
-            <div className={`@container h-full overflow-hidden rounded-[10px] border bg-bg ${active && panes.length > 1 ? "border-accent" : "border-line"}`}>
+            <div className={`@container relative h-full overflow-hidden rounded-[10px] border bg-bg ${active && panes.length > 1 ? "border-accent" : "border-line"}`}>
               {terminal ? <ChatView key={terminal.address} terminal={terminal} pane={pane.id} />
-              : pane.address === null ? <EmptyPane id={pane.id} open={open} />
+              : pane.address === null ? <EmptyPane id={pane.id} />
               : terminals === null ? <p className="grid h-full place-content-center text-sm text-faint">{w.connecting}</p>
               : <div className="grid h-full place-content-center justify-items-center gap-4 p-6 text-center text-muted">
                   <p>{w.terminalGone}</p>
                   <Button onClick={() => removePane(pane.id)}>{w.closePane}</Button>
                 </div>}
+              {over?.pane === pane.id && (
+                <div className={`pointer-events-none absolute z-20 rounded-[9px] border-2 border-accent bg-accent/15 ${HALVES[over.side]}`} />
+              )}
             </div>
           </section>
         );
       })}
-      {!zoomed && splits.map(([split, rect]) => <Divider key={split.id} split={split} rect={rect} box={box} />)}
+      {front && !tab.zoomed && splits.map(([split, rect]) => <Divider key={split.id} split={split} rect={rect} box={box} />)}
+    </div>
+  );
+}
+
+export function Panes() {
+  const { tabs, active } = useStore((s) => s.space);
+  return (
+    <div className="relative min-h-0 flex-1">
+      {tabs.map((tab) => <TabPanes key={tab.id} tab={tab} front={tab.id === active} />)}
     </div>
   );
 }

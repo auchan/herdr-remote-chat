@@ -1,8 +1,9 @@
 import { ChevronDown, ChevronRight, Columns2, LoaderCircle, PanelLeft, Settings2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { dragTerminal } from "../lib/drag";
 import { projectOf, providerName, timeAgo } from "../lib/format";
 import { w } from "../lib/i18n";
-import { openBeside, openTerminal, useStore } from "../lib/store";
+import { openBeside, openInNewTab, openTerminal, useStore } from "../lib/store";
 import type { Terminal } from "../lib/types";
 import { ProviderIcon } from "./ProviderIcon";
 import { IconButton } from "./ui";
@@ -10,7 +11,7 @@ import { IconButton } from "./ui";
 export const needsYou = (t: Terminal) => t.status === "blocked" || t.status === "error";
 
 export function StatusMark({ terminal }: { terminal: Terminal }) {
-  const dot = "mx-0.5 size-[7px] shrink-0 rounded-full";
+  const dot = "mx-0.5 block size-[7px] shrink-0 rounded-full";
   switch (terminal.status) {
     case "working":
       return <LoaderCircle size={12} className="shrink-0 animate-spin text-warn" aria-label={w.working} />;
@@ -31,12 +32,13 @@ function Row({ terminal, selected }: { terminal: Terminal; selected: boolean }) 
   const { address, status, title } = terminal;
   const message = terminal.statusMsg?.replace(/[*`#]+/g, "") || providerName(terminal.provider);
   return (
-    <li className="group relative">
+    <li className="group relative" {...dragTerminal(address)}>
       <button
         type="button"
         aria-current={selected || undefined}
         title={`${title}\n${message}`}
         onClick={(e) => (e.ctrlKey || e.metaKey ? openBeside(address) : openTerminal(address))}
+        onAuxClick={(e) => e.button === 1 && openInNewTab(address)}
         className={`flex h-[30px] w-full items-center gap-2.5 rounded-lg px-2 text-left hover:bg-fill touch:h-auto touch:min-h-14 touch:gap-3 touch:py-2 ${selected ? "bg-fill-strong" : ""}`}
       >
         <ProviderIcon provider={terminal.provider} className="size-4 touch:size-5" />
@@ -160,7 +162,9 @@ export function AgentRail({ onSettings, onExpand }: { onSettings: () => void; on
             aria-label={t.title}
             title={`${projectOf(t)} · ${t.title}`}
             aria-current={t.address === selected || undefined}
+            {...dragTerminal(t.address)}
             onClick={(e) => (e.ctrlKey || e.metaKey ? openBeside(t.address) : openTerminal(t.address))}
+            onAuxClick={(e) => e.button === 1 && openInNewTab(t.address)}
             className={`relative grid size-8 shrink-0 place-items-center rounded-lg hover:bg-fill touch:size-11 ${t.address === selected ? "bg-fill-strong" : ""}`}
           >
             <ProviderIcon provider={t.provider} />

@@ -10,7 +10,7 @@
 
 插件有中英文两套文字。Herdr 还没有语言设置，`mods/remote-chat/i18n.js` 里的 `language()` 先固定返回 `en`，等 Herdr 提供接口后改这一处。
 
-网页的配色取自 Herdr 的 Graphite 和 Paper 主题，图标也是 Herdr 用的那套（许可见 `web/public/icon-licenses.txt`）。宽度 768px 以上是分屏：布局树在 `web/src/lib/panes.ts`，窗格平铺渲染，分屏时不会重建对话。`POST /api/sync` 的 `views` 列出屏幕上的全部终端，一个请求跟踪所有窗格，最多 12 个。
+网页的配色取自 Herdr 的 Graphite 和 Paper 主题，图标也是 Herdr 用的那套（许可见 `web/public/icon-licenses.txt`）。宽度 768px 以上有标签页和分屏：布局和拖放规则都在 `web/src/lib/panes.ts`，同一个终端只会打开一处；窗格平铺渲染，分屏时不会重建对话；后台标签页留在页面里保住滚动位置，但不同步。`POST /api/sync` 的 `views` 列出屏幕上的全部终端，一个请求跟踪所有窗格，最多 12 个。
 
 网页的中英文在 `web/src/lib/i18n.ts`，浏览器首选语言是中文就用中文，否则用英文。服务端的报错一律写英文并带代码，由网页和插件按代码翻译，新加的报错要在两边的词典里补上中文。
 

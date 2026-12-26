@@ -1,9 +1,10 @@
 import { ChevronLeft, Columns2, History, Maximize2, MessageSquareText, Minimize2, Rows2, SquareTerminal, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, api } from "../lib/api";
+import { dragTerminal } from "../lib/drag";
 import { projectOf } from "../lib/format";
 import { w } from "../lib/i18n";
-import { MAX_PANES, panesOf } from "../lib/panes";
+import { activeTab, MAX_PANES, panesOf } from "../lib/panes";
 import { closeTerminal, removePane, setTerminalView, splitFrom, toggleZoom, useChat, useStore } from "../lib/store";
 import type { Terminal } from "../lib/types";
 import { Approval, KeyRow } from "./Approval";
@@ -38,9 +39,9 @@ function ScreenView({ text }: { text: string | null }) {
 
 /** Split, zoom and close. */
 export function PaneButtons({ id }: { id: number }) {
-  const count = useStore((s) => panesOf(s.layout).length);
-  const empty = useStore((s) => count === 1 && panesOf(s.layout)[0]!.address === null);
-  const zoomed = useStore((s) => s.zoomed);
+  const { layout, zoomed } = useStore((s) => activeTab(s.space));
+  const count = panesOf(layout).length;
+  const empty = useStore((s) => s.space.tabs.length === 1) && "address" in layout && layout.address === null;
   const full = count >= MAX_PANES;
   return (
     <>
@@ -114,7 +115,7 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
           </div>
           {tools}
         </header>
-      : <header className="flex h-9 shrink-0 items-center gap-2 border-b border-line pr-1.5 pl-2.5 text-[12.5px] touch:h-12">
+      : <header {...dragTerminal(address)} className="flex h-9 shrink-0 items-center gap-2 border-b border-line pr-1.5 pl-2.5 text-[12.5px] touch:h-12">
           <ProviderIcon provider={terminal.provider} className="size-3.5" />
           <h1 className="min-w-0 truncate font-medium">{terminal.title}</h1>
           <span className="hidden min-w-0 flex-1 truncate text-faint @md:block" title={terminal.cwd}>{terminal.cwd || projectOf(terminal)}</span>

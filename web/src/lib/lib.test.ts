@@ -1,6 +1,11 @@
 import { expect, test } from "vitest";
 import { describe, en, wordsFor, zh } from "./i18n";
-import { arrange, closePane, ONE_PANE, panesOf, parseLayout, resizeSplit, showIn, splitPane } from "./panes";
+import {
+  activeTab, addTab, arrange, closeIn, closePane, closeTab, dropOn, type Layout, moveTab, ONE_TAB, openAddresses, panesOf,
+  parseWorkspace, resizeSplit, reveal, showIn, splitPane, toNewTab,
+} from "./panes";
+
+const ONE_PANE: Layout = { id: 1, address: null };
 import { findPrompt } from "./prompt";
 import { countDiff, mergeMessages, summarize, toTurns } from "./turns";
 import type { Message, ToolCall } from "./types";
@@ -98,10 +103,39 @@ test("panes split, close, resize and fill the window", () => {
   expect(panesOf(layout).reduce((sum, p) => sum + at[p.id]!.w * at[p.id]!.h, 0)).toBeCloseTo(1);
   expect(panesOf(closePane(layout, right)).map((p) => p.id)).toEqual([1, below]);
   expect(closePane(ONE_PANE, 1)).toEqual(ONE_PANE);
-  expect(parseLayout(JSON.stringify(layout))).toEqual(layout);
+  const space = { tabs: [{ id: 1, layout, focused: 1, zoomed: false }], active: 1 };
+  expect(parseWorkspace(JSON.stringify(space))).toEqual(space);
 });
 
-test("a damaged saved layout is ignored", () => {
+test("damaged saved tabs are ignored", () => {
   const twice = { id: 3, dir: "row", ratio: 0.5, children: [ONE_PANE, ONE_PANE] };
-  for (const bad of [null, "", "{", "[]", '{"id":1}', JSON.stringify(twice)]) expect(parseLayout(bad)).toBeNull();
+  const tab = (over: object) => JSON.stringify({ tabs: [{ id: 1, layout: ONE_PANE, focused: 1, zoomed: false, ...over }], active: 1 });
+  expect(parseWorkspace(tab({}))).toEqual(ONE_TAB);
+  const bad = [null, "", "{", "[]", '{"tabs":[],"active":1}', tab({ layout: twice }), tab({ focused: 9 }), tab({ id: 2 })];
+  for (const json of bad) expect(parseWorkspace(json)).toBeNull();
+});
+
+test("a terminal is open once, wherever it is dropped", () => {
+  const shown = (s: typeof ONE_TAB) => s.tabs.map((t) => openAddresses(t).join());
+  let space = dropOn(reveal(ONE_TAB, "a"), "b", 1, "left");
+  expect(shown(space)).toEqual(["b,a"]);
+  space = dropOn(space, "b", 1, "center");
+  expect(shown(space)).toEqual(["a,b"]);
+  space = toNewTab(space, "a");
+  expect(shown(space)).toEqual(["b", "a"]);
+  // From another tab: at the edge it leaves that tab, which closes when empty.
+  expect(shown(dropOn(space, "b", 1, "bottom"))).toEqual(["a,b"]);
+  expect(shown(dropOn(space, "b", 1, "center"))).toEqual(["a", "b"]);
+  expect(shown(dropOn(addTab(space), "b", 1, "center"))).toEqual(["a", "b"]);
+  expect(dropOn(space, "a", 1, "left")).toBe(space);
+  expect(reveal(space, "b").active).toBe(1);
+});
+
+test("tabs close and move", () => {
+  const space = toNewTab(toNewTab(reveal(ONE_TAB, "a"), "b"), "c");
+  expect(closeTab(space, 3).active).toBe(2);
+  expect(closeTab(space, 1).active).toBe(3);
+  expect(moveTab(space, 3, 0).tabs.map((t) => t.id)).toEqual([3, 1, 2]);
+  expect(closeIn(space, activeTab(space), 1).tabs).toHaveLength(2);
+  expect(closeTab(ONE_TAB, 1)).toEqual(ONE_TAB);
 });

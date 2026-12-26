@@ -4,6 +4,7 @@ import { ChatView } from "./components/ChatView";
 import { Login } from "./components/Login";
 import { Panes } from "./components/Panes";
 import { Settings } from "./components/Settings";
+import { TabBar } from "./components/TabBar";
 import { Button } from "./components/ui";
 import { w } from "./lib/i18n";
 import { closeTerminal, useStore } from "./lib/store";
@@ -44,7 +45,10 @@ export function App() {
               <AgentRail onSettings={() => setSettings(true)} onExpand={() => collapse(false)} />
             : <AgentList onSettings={() => setSettings(true)} onCollapse={() => collapse(true)} />}
           </aside>
-          <main className="min-w-0 flex-1 py-[5px] pr-[5px]"><Panes /></main>
+          <main className="flex min-w-0 flex-1 flex-col pr-[5px] pb-[5px]">
+            <TabBar />
+            <Panes />
+          </main>
         </div>
       : !selected ?
         <aside className="min-h-0 flex-1"><AgentList onSettings={() => setSettings(true)} onCollapse={() => collapse(true)} /></aside>
