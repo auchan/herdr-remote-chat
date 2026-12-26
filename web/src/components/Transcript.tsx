@@ -6,6 +6,7 @@ import { type Chat, dismiss, loadEarlier, type Outgoing, sendText } from "../lib
 import { toTurns, type Turn } from "../lib/turns";
 import type { Terminal } from "../lib/types";
 import { Markdown } from "./Markdown";
+import { PictureViewer, Thumbnail } from "./Pictures";
 import { Steps } from "./Steps";
 import { Button } from "./ui";
 
@@ -15,10 +16,22 @@ const TurnView = memo(function TurnView({ turn, live }: { turn: Turn; live: bool
   if (turn.role === "user") {
     return (
       <article className="flex flex-col items-end gap-1" title={clock(turn.timestamp)}>
-        <div className={bubble}>
-          {turn.blocks.map((b) => b.type === "text" && <span key={b.key}>{b.text}</span>)}
-          {turn.images > 0 && <div className="text-sm text-muted">{w.images(turn.images)}</div>}
-        </div>
+        {turn.images.length > 0 && (
+          <div className="flex max-w-[85%] flex-wrap justify-end gap-2">
+            {turn.images.map((id, i) => (
+              <Thumbnail
+                key={id}
+                pictures={turn.images.map((image) => ({ id: image }))}
+                index={i}
+                className="h-28 max-w-full min-w-12 rounded-xl"
+                fit="h-full max-w-full object-cover"
+              />
+            ))}
+          </div>
+        )}
+        {turn.blocks.length > 0 && (
+          <div className={bubble}>{turn.blocks.map((b) => b.type === "text" && <span key={b.key}>{b.text}</span>)}</div>
+        )}
       </article>
     );
   }
@@ -117,7 +130,9 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
               </Button>
             </div>
           )}
-          {turns.map((turn) => <TurnView key={turn.key} turn={turn} live={working && turn === last} />)}
+          <PictureViewer address={terminal.address}>
+            {turns.map((turn) => <TurnView key={turn.key} turn={turn} live={working && turn === last} />)}
+          </PictureViewer>
           {chat.outgoing.map((message) => <OutgoingView key={message.key} address={terminal.address} message={message} />)}
           {working && !busyInSteps && (
             <div className="flex items-center gap-2 text-sm">

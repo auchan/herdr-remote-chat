@@ -1,0 +1,112 @@
+//! Pictures in session logs. Messages carry only their ids; a picture is read from its record
+//! when a page asks for it.
+
+use crate::parsers::{Provider, antigravity, claude, codex};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use image::codecs::jpeg::JpegEncoder;
+use image::{DynamicImage, ImageFormat, ImageReader, Limits};
+use serde_json::Value;
+use std::fs::File;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{BufRead, BufReader, Cursor, Read, Seek, SeekFrom};
+use std::path::{Component, Path, PathBuf};
+
+const MAX_RECORD: u64 = 64 << 20;
+const MAX_FILE: u64 = 32 << 20;
+/// Thumbnails fit a square of this many pixels.
+const THUMBNAIL: u32 = 480;
+/// Smaller ones are sent as they are.
+const SMALL: usize = 40_000;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Picture<'a> {
+    Base64(&'a str),
+    File(PathBuf),
+    /// Only mentioned, for example by a web address.
+    Elsewhere,
+}
+
+/// Sets the ids of one log apart from those of another, as browsers keep pictures by id.
+pub fn log_key(path: &Path) -> String {
+    let mut hasher = DefaultHasher::new();
+    path.hash(&mut hasher);
+    format!("{:x}", hasher.finish())
+}
+
+pub fn id_of(log: &str, record: u64, n: usize) -> String {
+    format!("{log}-{record}-{n}")
+}
+
+pub fn load(provider: Provider, log: &Path, id: &str) -> Option<Vec<u8>> {
+    let (record, n) = id.strip_prefix(&log_key(log))?.strip_prefix('-')?.split_once('-')?;
+    let mut file = File::open(log).ok()?;
+    file.seek(SeekFrom::Start(record.parse().ok()?)).ok()?;
+    let mut line = Vec::new();
+    BufReader::new(file.take(MAX_RECORD)).read_until(b'\n', &mut line).ok()?;
+    let record: Value = serde_json::from_slice(&line).ok()?;
+    let mut pictures = match provider {
+        Provider::Claude => claude::pictures(&record),
+        Provider::Codex => codex::pictures(&record),
+        Provider::Antigravity => antigravity::pictures(&record),
+    };
+    let n: usize = n.parse().ok()?;
+    if n >= pictures.len() {
+        return None;
+    }
+    match pictures.swap_remove(n) {
+        Picture::Base64(data) => STANDARD.decode(data).ok(),
+        Picture::File(path) => read_beside(log, &path),
+        Picture::Elsewhere => None,
+    }
+}
+
+/// Antigravity keeps pictures in the conversation's folder, `brain/<conversation>`. A log can say
+/// anything, so nothing outside is read; on Windows even looking at `\\host\file` would sign in there.
+fn read_beside(log: &Path, path: &Path) -> Option<Vec<u8>> {
+    let conversation = log.ancestors().nth(3)?;
+    let inside = path.starts_with(conversation) && !path.components().any(|c| c == Component::ParentDir);
+    if !inside {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let mut data = Vec::new();
+    file.take(MAX_FILE).read_to_end(&mut data).ok()?;
+    Some(data)
+}
+
+/// Goes by the content: only formats that cannot carry scripts.
+pub fn mime_of(data: &[u8]) -> Option<&'static str> {
+    match image::guess_format(data).ok()? {
+        f @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP) => Some(f.to_mime_type()),
+        _ => None,
+    }
+}
+
+/// A smaller version, unless the picture is small already or cannot be read.
+pub fn thumbnail(data: Vec<u8>) -> Vec<u8> {
+    if data.len() <= SMALL { data } else { shrink(&data).filter(|small| small.len() < data.len()).unwrap_or(data) }
+}
+
+fn shrink(data: &[u8]) -> Option<Vec<u8>> {
+    let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format().ok()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(20_000);
+    limits.max_image_height = Some(20_000);
+    limits.max_alloc = Some(256 << 20);
+    reader.limits(limits);
+    let picture = reader.decode().ok()?;
+    let small = if picture.width().max(picture.height()) > THUMBNAIL {
+        picture.thumbnail(THUMBNAIL, THUMBNAIL)
+    } else {
+        picture
+    };
+    let mut out = Vec::new();
+    let rgba = small.to_rgba8();
+    if rgba.pixels().any(|p| p.0[3] < 255) {
+        DynamicImage::from(rgba).write_to(&mut Cursor::new(&mut out), ImageFormat::Png).ok()?;
+    } else {
+        JpegEncoder::new_with_quality(&mut out, 82).encode_image(&small.to_rgb8()).ok()?;
+    }
+    Some(out)
+}

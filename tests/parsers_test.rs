@@ -1,4 +1,5 @@
 use herdr_remote_chat::parsers::{ChatMessage, Provider, Role, SessionReader, claude::clean_user_text, clip_text};
+use herdr_remote_chat::pictures;
 use serde_json::json;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -210,4 +211,88 @@ fn herdr_message_tags_are_removed() {
 fn clipping_respects_characters() {
     assert_eq!(clip_text("你好", 4), "你好");
     assert!(clip_text("你好世界和平", 4).starts_with("你好世界\n"));
+}
+
+#[test]
+fn pictures_are_found_again_by_their_ids() {
+    let png = |shade: u8, side: u32| {
+        let mut data = Vec::new();
+        let picture = image::RgbImage::from_fn(side, side, |x, y| image::Rgb([shade, (x * y) as u8, (x ^ y) as u8]));
+        picture.write_to(&mut std::io::Cursor::new(&mut data), image::ImageFormat::Png).unwrap();
+        data
+    };
+    let text = |data: &[u8]| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, data);
+    let (one, two, three) = (png(1, 8), png(2, 8), png(3, 8));
+
+    let claude =
+        |data: &[u8]| json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":text(data)}});
+    let (_dir, path) = log(&[
+        claude_tool("a", "Read", json!({"file_path":"p0.png"})),
+        json!({"type":"user","message":{"content":[
+            {"type":"text","text":"看这个"}, claude(&one),
+            {"type":"tool_result","tool_use_id":"a","content":[claude(&two)]}]}}),
+        json!({"type":"attachment","attachment":{"type":"queued_command","origin":{"kind":"human"},"prompt":[{"type":"text","text":"还有"},claude(&three)]}}),
+        json!({"type":"attachment","attachment":{"type":"queued_command","origin":{"kind":"peer"},"prompt":"not typed here"}}),
+    ]);
+    let reader = SessionReader::open(Provider::Claude, &path).unwrap();
+    let [tool, asked, queued] = reader.transcript().messages() else { panic!("three messages") };
+    let load = |id: &String| pictures::load(Provider::Claude, &path, id);
+    assert_eq!((asked.text.as_str(), queued.text.as_str()), ("看这个", "还有"));
+    assert_eq!(load(&asked.images[0]), Some(one.clone()));
+    assert_eq!((load(&tool.tools[0].images[0]), tool.tools[0].output.as_deref()), (Some(two.clone()), Some("")));
+    assert_eq!(load(&queued.images[0]), Some(three));
+    // Neither another log's nor past the end.
+    assert_eq!(load(&asked.images[0].replacen('-', "0-", 1)), None);
+    assert_eq!(load(&format!("{}9", asked.images[0])), None);
+
+    let url = format!("data:image/png;base64,{}", text(&one));
+    let (_dir, path) = log(&[json!({"type":"response_item","payload":{"type":"message","role":"user","content":[
+        {"type":"input_text","text":"\n# Files mentioned by the user:\n\n## a.png: C:/a.png\n\n## My request:\n这是什么\n"},
+        {"type":"input_text","text":"<image name=[Image #1] path=\"a.png\">"},
+        {"type":"input_image","image_url":url},
+        {"type":"input_text","text":"</image>"}]}})]);
+    let messages = SessionReader::open(Provider::Codex, &path).unwrap().transcript().messages().to_vec();
+    assert_eq!(messages[0].text, "这是什么");
+    assert_eq!(pictures::load(Provider::Codex, &path, &messages[0].images[0]), Some(one.clone()));
+}
+
+#[test]
+fn antigravity_pictures_stay_within_the_conversation() {
+    let dir = tempdir().unwrap();
+    let brain = dir.path().join("brain/one");
+    fs::create_dir_all(brain.join(".system_generated/logs")).unwrap();
+    fs::write(brain.join("a b.png"), "inside").unwrap();
+    fs::write(dir.path().join("secret.png"), "outside").unwrap();
+    let path = brain.join(".system_generated/logs/transcript.jsonl");
+    let slashes = |p: PathBuf| p.to_str().unwrap().replace('\\', "/");
+    let inside = slashes(brain.join("a b.png"));
+    let uri = format!("file:///{}", inside.trim_start_matches('/').replace(' ', "%20"));
+    let media = |uri: &str| json!({"mime_type":"image/png","uri":uri});
+    let records = [
+        json!({"type":"USER_INPUT","content":"看","media":[media(&inside), media(&uri),
+            media(&slashes(dir.path().join("secret.png"))), media(&format!("{}/../../secret.png", slashes(brain.clone())))]}),
+        json!({"type":"PLANNER_RESPONSE","tool_calls":[{"name":"generate_image","args":{}}]}),
+        json!({"type":"GENERIC","content":format!("Created At: 1\nGenerated image is saved at {}.", brain.join("a b.png").display())}),
+    ];
+    fs::write(&path, records.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+    let reader = SessionReader::open(Provider::Antigravity, &path).unwrap();
+    let messages = reader.transcript().messages();
+    let load = |id: &String| pictures::load(Provider::Antigravity, &path, id);
+    let found: Vec<_> = messages[0].images.iter().map(load).collect();
+    assert_eq!(found, [Some(b"inside".to_vec()), Some(b"inside".to_vec()), None, None]);
+    assert_eq!(load(&messages[1].tools[0].images[0]), Some(b"inside".to_vec()));
+}
+
+#[test]
+fn thumbnails_are_small_and_only_pictures_are_served() {
+    let mut data = Vec::new();
+    let noise =
+        image::RgbImage::from_fn(1200, 600, |x, y| image::Rgb([((x * 7) ^ (y * 13)) as u8, (x * y) as u8, y as u8]));
+    noise.write_to(&mut std::io::Cursor::new(&mut data), image::ImageFormat::Png).unwrap();
+    let small = pictures::thumbnail(data.clone());
+    assert!(small.len() < data.len());
+    let shape = image::load_from_memory(&small).unwrap();
+    assert_eq!((shape.width(), shape.height(), pictures::mime_of(&small)), (480, 240, Some("image/jpeg")));
+    assert_eq!(pictures::mime_of(b"<svg xmlns='http://www.w3.org/2000/svg'><script/></svg>"), None);
+    assert_eq!(pictures::mime_of(b"<html>"), None);
 }

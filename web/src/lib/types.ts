@@ -36,6 +36,8 @@ export interface ToolCall {
   input?: string;
   diff?: string;
   output?: string;
+  /** Ids of the pictures in its result. */
+  images?: string[];
   isError: boolean;
 }
 
@@ -45,7 +47,7 @@ export interface Message {
   text?: string;
   thinking?: string;
   tools?: ToolCall[];
-  images?: number;
+  images?: string[];
   model?: string;
   timestamp?: string;
 }

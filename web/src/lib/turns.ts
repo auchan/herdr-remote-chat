@@ -11,7 +11,7 @@ export interface Turn {
   key: string;
   role: "user" | "assistant";
   blocks: Block[];
-  images: number;
+  images: string[];
   timestamp?: string;
   messages: Message[];
 }
@@ -50,7 +50,7 @@ function buildTurn(messages: Message[]): Turn {
     key: String(first.id),
     role: first.role,
     blocks,
-    images: messages.reduce((n, m) => n + (m.images ?? 0), 0),
+    images: messages.flatMap((m) => m.images ?? []),
     timestamp: messages.at(-1)!.timestamp,
     messages,
   };

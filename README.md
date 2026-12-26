@@ -6,6 +6,7 @@ See and steer the coding agents in herdr-core (`hc`) from your phone. One Rust p
 
 - Shows **Claude Code**, **Codex** and **Antigravity** sessions as conversations, with tool calls and code changes you can expand
 - When an agent waits for an approval, choose the answer on your phone
+- Shows the images you sent and the ones an agent looked at as thumbnails; click one to view it
 - For agents on other machines and for plain terminals, shows the live terminal, with colors and images, and lets you type; Settings > Look has a text view that uses less data
 - Shows Herdr's spaces, and starts agents, terminals and new spaces from the page
 - Set theme, zoom and fonts for each device under Settings > Look

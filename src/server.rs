@@ -6,7 +6,7 @@ use crate::parsers::Provider;
 use crate::process::Failure;
 use crate::sessions::{self, SessionBinding};
 use crate::sync::{self, HOLD, Position};
-use crate::{access, assets, launch, live, spaces};
+use crate::{access, assets, launch, live, pictures, spaces};
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use tokio::sync::Semaphore;
 use tower_http::compression::CompressionLayer;
 
 type Shared = State<Arc<App>>;
@@ -67,6 +68,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/sync", post(sync_updates))
         .route("/api/status", get(status))
         .route("/api/history", get(history))
+        .route("/api/image", get(picture))
         .route("/api/sessions", get(list_sessions))
         .route("/api/bind", post(bind))
         .route("/api/send", post(send))
@@ -169,6 +171,37 @@ async fn history(State(app): Shared, Query(q): Query<HistoryQuery>) -> Reply {
     let terminal = terminal(&app, &q.address)?;
     let (messages, more) = blocking(move || sync::earlier_messages(&app, &terminal, q.before)).await?;
     Ok(Json(json!({ "messages": messages, "more": more })))
+}
+
+#[derive(Deserialize)]
+struct PictureQuery {
+    address: String,
+    id: String,
+    #[serde(default)]
+    small: bool,
+}
+
+async fn picture(State(app): Shared, Query(q): Query<PictureQuery>) -> Result<Response, ApiError> {
+    /// A long chat asks for many at once, and an unpacked picture takes tens of megabytes.
+    static SHRINKING: Semaphore = Semaphore::const_new(3);
+
+    let terminal = terminal(&app, &q.address)?;
+    let _turn = if q.small { SHRINKING.acquire().await.ok() } else { None };
+    let found = blocking(move || {
+        let session = app.session_of(&terminal)?;
+        let data = pictures::load(session.provider, &session.path, &q.id)?;
+        let data = if q.small { pictures::thumbnail(data) } else { data };
+        Some((pictures::mime_of(&data)?, data))
+    });
+    let (mime, data) =
+        found.await?.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "This picture is gone"))?;
+    let headers = [
+        (header::CONTENT_TYPE, mime),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        // What an id stands for never changes.
+        (header::CACHE_CONTROL, "private, max-age=604800, immutable"),
+    ];
+    Ok((headers, data).into_response())
 }
 
 #[derive(Deserialize)]

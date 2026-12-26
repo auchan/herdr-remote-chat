@@ -28,6 +28,7 @@ pub fn describe(id: &str, name: &str, input: &Value) -> ToolCall {
         input: clip_text(&input, MAX_INPUT),
         diff: diff.map(|d| clip_lines(&d)),
         output: None,
+        images: Vec::new(),
         is_error: false,
     }
 }

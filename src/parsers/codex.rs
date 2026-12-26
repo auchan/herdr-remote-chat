@@ -2,6 +2,7 @@
 
 use super::tool::describe;
 use super::{ChatMessage, MAX_TEXT, MAX_THINKING, Role, Transcript, clip_text, opt_string, str_at};
+use crate::pictures::Picture;
 use serde_json::Value;
 
 pub fn apply(out: &mut Transcript, id: u64, record: &Value) {
@@ -16,6 +17,7 @@ pub fn apply(out: &mut Transcript, id: u64, record: &Value) {
         "" => str_at(item, "id"),
         call_id => call_id,
     };
+    let images = || (0..pictures(record).len()).map(|n| out.picture(id, n)).collect::<Vec<_>>();
     match str_at(item, "type") {
         "message" => {
             let role = match str_at(item, "role") {
@@ -25,16 +27,18 @@ pub fn apply(out: &mut Transcript, id: u64, record: &Value) {
             };
             let blocks = item.get("content").and_then(Value::as_array);
             let mut message = ChatMessage::new(id, role, timestamp);
+            message.images = images();
             let mut texts = Vec::new();
             for block in blocks.into_iter().flatten() {
                 match str_at(block, "type") {
                     "input_text" | "output_text" | "text" => {
                         let text = str_at(block, "text");
-                        if role == Role::Assistant || !is_injected(text) {
+                        if role == Role::Assistant {
                             texts.push(text);
+                        } else if !is_injected(text) {
+                            texts.push(without_attachments(text));
                         }
                     }
-                    "input_image" => message.images += 1,
                     _ => {}
                 }
             }
@@ -56,14 +60,37 @@ pub fn apply(out: &mut Transcript, id: u64, record: &Value) {
         }
         "function_call_output" | "custom_tool_call_output" => {
             let (text, is_error) = output_text(item.get("output"));
-            out.finish_tool(call_id(), &text, is_error);
+            let images = images();
+            out.finish_tool(call_id(), &text, images, is_error);
         }
         _ => {}
     }
 }
 
+/// Every picture in a record.
+pub fn pictures(record: &Value) -> Vec<Picture<'_>> {
+    let content = record.pointer("/payload/content").or_else(|| record.pointer("/payload/output"));
+    let blocks = content.and_then(Value::as_array).into_iter().flatten();
+    blocks
+        .filter(|b| str_at(b, "type") == "input_image")
+        .map(|b| match str_at(b, "image_url").split_once(";base64,") {
+            Some((head, data)) if head.starts_with("data:") => Picture::Base64(data),
+            _ => Picture::Elsewhere,
+        })
+        .collect()
+}
+
+/// Codex lists attached files ahead of what the person wrote.
+fn without_attachments(text: &str) -> &str {
+    if !text.trim_start().starts_with("# Files mentioned by the user:") {
+        return text;
+    }
+    let request = text.split_once("\n## My request").and_then(|(_, rest)| rest.split_once(":\n"));
+    request.map_or(text, |(_, request)| request)
+}
+
 fn is_injected(text: &str) -> bool {
-    const INJECTED: [&str; 9] = [
+    const INJECTED: [&str; 11] = [
         "<environment_context",
         "<permissions",
         "<agents",
@@ -73,6 +100,9 @@ fn is_injected(text: &str) -> bool {
         "<subagent_notification",
         "# AGENTS.md instructions",
         "<recommended_plugins",
+        // Around each picture.
+        "<image name=",
+        "</image>",
     ];
     let text = text.trim_start();
     INJECTED.iter().any(|p| text.get(..p.len()).is_some_and(|head| head.eq_ignore_ascii_case(p)))
@@ -87,14 +117,9 @@ fn output_text(output: Option<&Value>) -> (String, bool) {
             }
             _ => s.clone(),
         },
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|i| match str_at(i, "type") {
-                "input_image" => "[image]",
-                _ => str_at(i, "text"),
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
+        Some(Value::Array(items)) => {
+            items.iter().map(|i| str_at(i, "text")).filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n")
+        }
         Some(other) => other.to_string(),
         None => String::new(),
     };

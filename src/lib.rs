@@ -8,6 +8,7 @@ pub mod launch;
 pub mod live;
 pub mod open_files;
 pub mod parsers;
+pub mod pictures;
 pub mod process;
 pub mod server;
 pub mod sessions;

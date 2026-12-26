@@ -37,6 +37,10 @@ const get = <T>(path: string, params: Record<string, string> = {}, signal?: Abor
   request<T>("GET", `${path}?${new URLSearchParams(params)}`, undefined, signal);
 const post = <T = unknown>(path: string, body: unknown = {}) => request<T>("POST", path, body);
 
+/** Pictures in a chat are fetched by the page itself, `small` ones for thumbnails. */
+export const pictureUrl = (address: string, id: string, small = false) =>
+  `/api/image?${new URLSearchParams({ address, id, small: String(small) })}`;
+
 export const api = {
   sync: (position: Position, signal: AbortSignal) => request<SyncUpdate>("POST", "/api/sync", position, signal),
   login: (credentials: { code: string } | { token: string }) => post("/api/auth", credentials),

@@ -8,6 +8,7 @@ pub mod claude;
 pub mod codex;
 pub mod tool;
 
+use crate::pictures;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, File};
@@ -65,6 +66,9 @@ pub struct ToolCall {
     pub diff: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// Ids of the pictures in its result, see [`crate::pictures`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
     pub is_error: bool,
 }
 
@@ -90,16 +94,13 @@ pub struct ChatMessage {
     pub thinking: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolCall>,
-    #[serde(skip_serializing_if = "is_zero")]
-    pub images: usize,
+    /// Ids, as in [`ToolCall::images`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<String>,
-}
-
-fn is_zero(n: &usize) -> bool {
-    *n == 0
 }
 
 impl ChatMessage {
@@ -111,20 +112,22 @@ impl ChatMessage {
             text: String::new(),
             thinking: String::new(),
             tools: Vec::new(),
-            images: 0,
+            images: Vec::new(),
             model: None,
             timestamp,
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.thinking.is_empty() && self.tools.is_empty() && self.images == 0
+        self.text.is_empty() && self.thinking.is_empty() && self.tools.is_empty() && self.images.is_empty()
     }
 }
 
 #[derive(Debug, Default)]
 pub struct Transcript {
     messages: Vec<ChatMessage>,
+    /// Goes into the ids of its pictures.
+    log: String,
     rev: u64,
     trimmed: bool,
 }
@@ -136,6 +139,11 @@ impl Transcript {
 
     pub fn rev(&self) -> u64 {
         self.rev
+    }
+
+    /// The id of the `n`th picture in a record.
+    pub fn picture(&self, record: u64, n: usize) -> String {
+        pictures::id_of(&self.log, record, n)
     }
 
     pub fn push(&mut self, mut message: ChatMessage) {
@@ -159,7 +167,7 @@ impl Transcript {
     }
 
     /// Record the result of the tool call with this id, however many messages ago it was made.
-    pub fn finish_tool(&mut self, id: &str, output: &str, is_error: bool) {
+    pub fn finish_tool(&mut self, id: &str, output: &str, images: Vec<String>, is_error: bool) {
         if id.is_empty() {
             return;
         }
@@ -169,13 +177,14 @@ impl Transcript {
             self.rev += 1;
             message.rev = self.rev;
             message.tools[i].output = Some(clip_text(output, MAX_OUTPUT));
+            message.tools[i].images = images;
             message.tools[i].is_error = is_error;
         }
     }
 
     /// For logs without call ids: results come in call order, so this one belongs to the
     /// earliest unfinished call of the latest message that has tools.
-    pub fn finish_next_tool(&mut self, output: &str, is_error: bool) {
+    pub fn finish_next_tool(&mut self, output: &str, images: Vec<String>, is_error: bool) {
         let Some(message) = self.messages.iter_mut().rev().find(|m| !m.tools.is_empty()) else {
             return;
         };
@@ -183,6 +192,7 @@ impl Transcript {
             return;
         };
         tool.output = Some(clip_text(output, MAX_OUTPUT));
+        tool.images = images;
         tool.is_error = is_error;
         self.rev += 1;
         message.rev = self.rev;
@@ -245,7 +255,7 @@ impl SessionReader {
         let size = file.metadata()?.len();
         for (i, window) in TAIL_WINDOWS.iter().enumerate() {
             let start = size.saturating_sub(*window);
-            self.transcript = Transcript::default();
+            self.transcript = Transcript { log: pictures::log_key(&self.path), ..Transcript::default() };
             self.offset = start;
             self.truncated = start > 0;
             self.read_from(&mut file, size, start > 0)?;

@@ -36,6 +36,13 @@ Herdr 装别人的插件时只复制 `mods/<名字>/`，不会运行安装脚本
 - 聊天和列表用长轮询而不是 SSE：Cloudflare 临时隧道不支持 SSE，长轮询断线后也能凭位置补齐。
 - 2026-12-26 在手机上经固定域名和 Access 实测：往返约 620 ms，长轮询推送约 290 ms，等待 25 秒不会中断。
 
+## 聊天里的图片
+
+- 消息里只带图片编号（日志、记录位置、第几张），网页需要时再从 `GET /api/image` 取，`small=true` 是缩略图（`src/pictures.rs`）。网页会长期缓存，所以编号里要有日志的标识，换了会话也不会显示错图。
+- Claude Code 和 Codex 的图片就在日志里；Antigravity 的在会话文件夹里，只读这个文件夹之内的文件。返回前按内容判断格式，只放行 PNG、JPEG、GIF、WebP。
+- 每种日志里，`pictures()` 列出的顺序必须和解析消息时的计数一致。
+- Claude Code 工作途中用户发的消息记在 `attachment` / `queued_command` 里，不是普通的 `user` 记录。
+
 ## 终端画面
 
 - 默认是完整终端：`GET /api/terminal` 是 WebSocket，`src/live.rs` 用 `hc connect` 的 framed 模式接上终端，把程序的原始输出转给网页里的 xterm.js。"文字"模式仍走长轮询，内容是 herdr-core 首帧里的文字和颜色码。WebSocket 连试三次都不通，会自动改用文字模式。
