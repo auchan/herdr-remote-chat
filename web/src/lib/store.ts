@@ -141,9 +141,10 @@ function applyUpdate(update: SyncUpdate) {
     if (chat.match && epoch === "none" && !hadChat) setView(chat.address, "terminal");
     updateChat(chat.address, (old) => {
       const messages = mergeMessages(old.messages, chat);
+      // Another log, as after `/clear`, counts from the start.
+      const outgoing = chat.epoch === old.epoch ? old.outgoing : old.outgoing.map((o) => ({ ...o, after: -1 }));
       const arrived = (o: Outgoing) =>
-        // Another log, as after `/clear`, counts from the start.
-        messages.some((m) => (m.id > o.after || chat.epoch !== old.epoch) && m.role === "user" && sameMessage(m, o));
+        messages.some((m) => m.id > o.after && m.role === "user" && sameMessage(m, o));
       return {
         epoch: chat.epoch,
         rev: chat.rev,
@@ -151,7 +152,7 @@ function applyUpdate(update: SyncUpdate) {
         hadChat: old.hadChat || chat.match !== null,
         more: chat.reset ? chat.more : old.more,
         messages,
-        outgoing: old.outgoing.filter((o) => !arrived(o)),
+        outgoing: outgoing.filter((o) => !arrived(o)),
       };
     });
   }
