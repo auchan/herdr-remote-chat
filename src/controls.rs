@@ -231,6 +231,17 @@ pub fn rows(menu: &str) -> Vec<Choice> {
     rows
 }
 
+/// Adds those of another part of the same list, in their places.
+pub fn add_rows(all: &mut Vec<Choice>, part: Vec<Choice>) {
+    let mut at = all.len();
+    for row in part.into_iter().rev() {
+        match all.iter().position(|known| known.name == row.name) {
+            Some(known) => at = known,
+            None => all.insert(at, row),
+        }
+    }
+}
+
 /// A scale such as "low  medium  high" with a mark above it: its steps and where the mark is.
 pub fn scale(menu: &str) -> Option<(Vec<String>, usize)> {
     let lines: Vec<&str> = menu.lines().collect();
@@ -421,19 +432,20 @@ impl Hand<'_> {
         let title = self.model_title();
         let first = self.open("/model", title).await?;
         let mut all = rows(&first);
-        let more = |s: &str| s.lines().any(|l| l.trim() == "↓");
         let mut part = first;
-        for _ in 0..20 {
-            if !more(&part) {
-                break;
-            }
-            self.press("down", 1).await?;
-            tokio::time::sleep(BEAT).await;
-            part = self.until(Duration::from_secs(2), |s| menu(s, title).map(str::to_string)).await?;
-            for row in rows(&part) {
-                if !all.iter().any(|known| known.name == row.name) {
-                    all.push(row);
+        // It opens at the current model, which may leave others out at either end.
+        for (arrow, key) in [("↑", "up"), ("↓", "down")] {
+            for _ in 0..20 {
+                if !part.lines().any(|l| l.trim() == arrow) {
+                    break;
                 }
+                let shown = rows(&part);
+                let cursor = shown.iter().position(|r| r.cursor).ok_or(Trouble::Menu)?;
+                // Just past the edge, where there is one more.
+                self.press(key, if key == "up" { cursor + 1 } else { shown.len() - cursor }).await?;
+                tokio::time::sleep(BEAT).await;
+                part = self.until(Duration::from_secs(2), |s| menu(s, title).map(str::to_string)).await?;
+                add_rows(&mut all, rows(&part));
             }
         }
         // It stands for one of the others.

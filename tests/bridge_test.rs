@@ -449,7 +449,7 @@ fn settings_come_from_the_foot_of_the_screen() {
 
 #[test]
 fn menus_of_agents_are_read() {
-    use herdr_remote_chat::controls::{menu, rows, scale};
+    use herdr_remote_chat::controls::{add_rows, menu, rows, scale};
 
     let claude = "  Select model\n  Your pick is the default.\n    1.  Default (recommended)    Opus 5.6 · For work\n    2.  Opus 5.6                 For complex work\n  ❯ 4.  Sonnet 5.6 ✔             Most efficient\n    ▸   More models\n  enter to save · esc to cancel";
     let list = rows(menu(claude, "Select model").unwrap());
@@ -463,6 +463,21 @@ fn menus_of_agents_are_read() {
     let list = rows(menu(agy, "Switch Model").unwrap());
     let names: Vec<_> = list.iter().map(|r| (r.name.as_str(), r.cursor)).collect();
     assert_eq!(names, [("Gemini Neon", false), ("Gemini Helium", true)]);
+
+    // A long list opened at its end, then moved up and down.
+    let part = |from: usize, to: usize| {
+        let lines: Vec<_> = (from..=to).map(|n| format!("  {n}. GPT-{n}  About it.")).collect();
+        rows(
+            menu(&format!("  Select Model\n↑\n{}\n  enter select · esc back", lines.join("\n")), "Select Model")
+                .unwrap(),
+        )
+    };
+    let mut all = part(3, 5);
+    for next in [part(2, 4), part(1, 3), part(4, 6)] {
+        add_rows(&mut all, next);
+    }
+    let names: Vec<_> = all.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["GPT-1", "GPT-2", "GPT-3", "GPT-4", "GPT-5", "GPT-6"]);
 
     let effort = "Effort\n     ──────────▲───────────────────────────────      Ultracode  off\n     low     medium     high     xhigh      max      tab to toggle\n  esc to cancel";
     let (steps, at) = scale(menu(effort, "Effort").unwrap()).unwrap();
