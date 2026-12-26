@@ -2,7 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-See and steer the coding agents in Herdr from your **phone** or from **any computer's browser**. One Rust program with its web page built in; it doesn't need Node to run.
+A polished **conversation UI** for Claude Code, Codex and Antigravity in Herdr, on your **phone** and in **any PC browser**. Readable chats, expandable diffs, approvals, images, tabs and split panes, with the live terminal one tap away. Connect from anywhere via **Cloudflare** or **Tailscale**.
+
+One Rust program with its web page built in; it doesn't need Node to run.
 
 ![Remote Chat in a browser and on a phone](preview.png)
 

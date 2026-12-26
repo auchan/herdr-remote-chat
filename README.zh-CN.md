@@ -2,7 +2,9 @@
 
 [English](README.md) | 简体中文
 
-在**手机**或**任何电脑的浏览器**上，查看和指挥 Herdr 里的编码 Agent。一个 Rust 程序，内含网页界面，运行时不需要 Node。
+为 Herdr 里的 Claude Code、Codex 和 Antigravity 精心打造的**对话界面**，**手机**和**任何电脑的浏览器**都能用。对话清晰易读，代码改动可以展开，支持审批、图片、标签页和分屏，实时终端一点就到。通过 **Cloudflare** 或 **Tailscale** 随处连接。
+
+一个 Rust 程序，内含网页界面，运行时不需要 Node。
 
 ![浏览器和手机上的 Remote Chat](preview.png)
 
