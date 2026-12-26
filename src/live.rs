@@ -5,6 +5,7 @@
 //! herdr-core gives a terminal the size of the viewer that typed last, so while another viewer,
 //! such as the desktop app, has it open, the second stream keeps to the size it already has.
 
+use crate::app::App;
 use crate::hc;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket};
@@ -12,6 +13,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
@@ -199,7 +201,7 @@ impl Sizing {
 }
 
 /// Serves one viewer until either side goes away.
-pub async fn serve(socket: WebSocket, address: String, mut shutdown: watch::Receiver<bool>) {
+pub async fn serve(socket: WebSocket, app: Arc<App>, address: String, mut shutdown: watch::Receiver<bool>) {
     let (mut sink, mut page) = socket.split();
     // What waits here is limited by the credit herdr-core has, which the page renews.
     let (out, mut waiting) = mpsc::unbounded_channel::<Message>();
@@ -211,7 +213,7 @@ pub async fn serve(socket: WebSocket, address: String, mut shutdown: watch::Rece
         }
         let _ = sink.close().await;
     });
-    let work = follow(&address, &out, &mut page);
+    let work = follow(&app, &address, &out, &mut page);
     let ended = tokio::select! {
         ended = work => ended,
         _ = shutdown.wait_for(|stop| *stop) => Ok(()),
@@ -228,6 +230,7 @@ pub async fn serve(socket: WebSocket, address: String, mut shutdown: watch::Rece
 }
 
 async fn follow(
+    app: &App,
     address: &str,
     out: &mpsc::UnboundedSender<Message>,
     page: &mut (impl StreamExt<Item = Result<Message, axum::Error>> + Unpin),
@@ -323,17 +326,17 @@ async fn follow(
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return Ok(()),
                 Some(Ok(_)) => {}
             },
+            // Output goes on while a message from elsewhere is being put together.
+            _turn = app.hold_typing(address), if !typed.is_empty() && typing.is_some() => {
+                let channel = typing.expect("checked");
+                if let Some(size) = sizing.before_typing() {
+                    core.send(channel, RESIZE, &size_bytes(size)).await?;
+                }
+                core.send(channel, DATA, &std::mem::take(&mut typed)).await?;
+            }
             _ = ping.tick() => {
                 let _ = out.send(Message::Ping(Bytes::new()));
             }
-        }
-        if !typed.is_empty()
-            && let Some(channel) = typing
-        {
-            if let Some(size) = sizing.before_typing() {
-                core.send(channel, RESIZE, &size_bytes(size)).await?;
-            }
-            core.send(channel, DATA, &std::mem::take(&mut typed)).await?;
         }
     }
 }

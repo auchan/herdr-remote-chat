@@ -192,6 +192,10 @@ fn small_validators() {
     assert!(!asked(&["Delete it all?", "❯ 1. Yes", "2. No"]), "the same options for something else");
     assert!(!asked(&["Do you want to proceed?", "2. No"]), "something came in between");
     assert!(!asked(&["3. Maybe"]) && !asked(&[]));
+    let lines = |text: &str| text.lines().map(str::to_string).collect::<Vec<_>>();
+    let below = |more: &str| shows(&format!("{screen}\n\n{more}"), &lines(screen));
+    assert!(below(" esc to cancel\n 5h 1% (2h16m)"));
+    assert!(!below(" Another question?\n ❯ 1. Yes\n   2. No") && !below("❯ "), "it was answered already");
 
     let pairing = Pairing::default();
     let (old, code) = (pairing.issue(), pairing.issue());

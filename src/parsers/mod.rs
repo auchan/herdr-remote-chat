@@ -13,6 +13,7 @@ use crate::pictures;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, File};
+use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -217,7 +218,10 @@ pub struct SessionReader {
     epoch: String,
     /// Everything before this offset is parsed.
     offset: u64,
-    /// The bytes just before it, and when the file was last found to still have them.
+    /// Where parsing began, and a hash of everything from there to `offset`.
+    start: u64,
+    hash: DefaultHasher,
+    /// The bytes just before `offset`, and when the file was last found to still have them.
     tail: Vec<u8>,
     modified: Option<SystemTime>,
     truncated: bool,
@@ -231,6 +235,8 @@ impl SessionReader {
             path: path.to_path_buf(),
             epoch: String::new(),
             offset: 0,
+            start: 0,
+            hash: DefaultHasher::new(),
             tail: Vec::new(),
             modified: None,
             truncated: false,
@@ -269,6 +275,8 @@ impl SessionReader {
             let start = size.saturating_sub(*window);
             self.transcript = Transcript { log: pictures::log_key(&self.path), ..Transcript::default() };
             self.offset = start;
+            self.start = start;
+            self.hash = DefaultHasher::new();
             self.tail.clear();
             self.truncated = start > 0;
             self.read_from(&mut file, size, start > 0)?;
@@ -292,7 +300,9 @@ impl SessionReader {
             return self.reload();
         }
         let mut file = File::open(&self.path)?;
-        if !self.still_has_tail(&mut file)? {
+        // Windows may tell the time of an append late, so a new time alone means nothing.
+        let same = if size == self.offset { self.still_has_all(&mut file)? } else { self.still_has_tail(&mut file)? };
+        if !same {
             return self.reload();
         }
         self.modified = modified;
@@ -305,6 +315,18 @@ impl SessionReader {
         let mut now = Vec::with_capacity(self.tail.len());
         file.take(self.tail.len() as u64).read_to_end(&mut now)?;
         Ok(now == self.tail)
+    }
+
+    fn still_has_all(&self, file: &mut File) -> io::Result<bool> {
+        file.seek(SeekFrom::Start(self.start))?;
+        let mut left = file.take(self.offset - self.start);
+        let (mut hash, mut buf) = (DefaultHasher::new(), vec![0; 64 << 10]);
+        loop {
+            match left.read(&mut buf)? {
+                0 => return Ok(hash.finish() == self.hash.finish()),
+                n => hash.write(&buf[..n]),
+            }
+        }
     }
 
     fn read_from(&mut self, file: &mut File, size: u64, skip_partial_line: bool) -> io::Result<()> {
@@ -329,6 +351,7 @@ impl SessionReader {
             pos = newline.map_or(buf.len(), |i| i + 1);
         }
         self.offset += pos as u64;
+        self.hash.write(&buf[..pos]);
         self.tail.extend_from_slice(&buf[pos.saturating_sub(TAIL)..pos]);
         self.tail.drain(..self.tail.len().saturating_sub(TAIL));
         Ok(())

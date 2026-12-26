@@ -205,6 +205,18 @@ fn a_log_written_anew_is_read_anew() {
     write(&old, 5); // only touched
     reader.poll().unwrap();
     assert_eq!(reader.epoch(), epoch);
+    append(&path, &format!("{}\n", user(&"x".repeat(2000))));
+    reader.poll().unwrap();
+    let long = fs::read_to_string(&path).unwrap();
+    write(&long, 6);
+    reader.poll().unwrap();
+    assert_eq!(reader.epoch(), epoch, "read in two parts, and still the same");
+    write(&long.replace("one", "1st"), 7); // its end is as before
+    reader.poll().unwrap();
+    assert_eq!(reader.transcript().messages()[0].text, "1st");
+    write(&old, 8);
+    reader.poll().unwrap();
+    let epoch = reader.epoch().to_string();
     write(&old.replace("two", "new"), 10); // as long as before
     reader.poll().unwrap();
     assert_eq!(last(&reader), "new");

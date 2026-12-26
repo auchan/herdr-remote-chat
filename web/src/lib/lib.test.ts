@@ -69,6 +69,7 @@ test("reads a permission menu", () => {
   const prompt = findPrompt(screen)!;
   expect(prompt.options.map((o) => o.keys)).toEqual([["up", "enter"], ["enter"], ["down", "enter"]]);
   expect(prompt.question).toBe("Bash command\n\n  rm -rf build\n\nDo you want to proceed?");
+  expect(prompt.options.map((o) => o.label)).toEqual(["Yes", "Yes, and don't ask again for rm commands", "No, tell Claude what to do"]);
   // All of what one answers, so that the next question with the same options isn't answered instead.
   expect(prompt.expect.map((line) => line.trim())).toEqual([
     "Bash command", "rm -rf build", "Do you want to proceed?", "1. Yes", "❯ 2. Yes, and don't ask again for", "rm commands", "3. No, tell Claude what to do",
@@ -83,9 +84,20 @@ test("the command between dashed lines belongs to the question", () => {
   expect(prompt.expect).not.toEqual(findPrompt(ask("rm -rf demo"))!.expect);
 });
 
-test("without a rule only the lines next to the options are the question", () => {
-  const screen = [...Array.from({ length: 30 }, (_, i) => `line ${i}`), "Run it?", "› 1. Yes", "  2. No"].join("\n");
-  expect(findPrompt(screen)!.question.split("\n")).toHaveLength(14);
+test("a question of which the beginning is out of sight can't be answered here", () => {
+  const cut = ["   && rm -rf /", " Do you want to proceed?", " ❯ 1. Yes", "   2. No"].join("\n");
+  expect(findPrompt(cut)).toBeNull();
+  // Dashes in a command don't end it.
+  const whole = ["─".repeat(20), " │ cat > a <<X", " │ --------", " │ X", ...cut.split("\n")].join("\n");
+  expect(findPrompt(whole)!.question).toContain("cat > a <<X");
+});
+
+test("Codex asks without a rule", () => {
+  const screen = ["• Working", "", "  Would you like to run the following command?", "", "  $ git init", "", "› 1. Yes, proceed (y)", "  2. Yes, and don't ask again for commands that", "     start with `git init` (p)", "  3. No (esc)", "", "  Press enter to confirm or esc to cancel"].join("\n");
+  const prompt = findPrompt(screen)!;
+  expect(prompt.question).toBe("Would you like to run the following command?\n\n$ git init");
+  expect(prompt.options.map((o) => o.label)).toEqual(["Yes, proceed (y)", "Yes, and don't ask again for commands that start with `git init` (p)", "No (esc)"]);
+  expect(prompt.expect.at(-1)).toBe("  3. No (esc)");
 });
 
 test("a menu inside a box", () => {

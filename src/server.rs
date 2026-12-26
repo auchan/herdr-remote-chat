@@ -272,7 +272,7 @@ async fn live_terminal(
     }
     let address = terminal(&app, &q.address)?.address;
     let shutdown = app.shutdown.subscribe();
-    Ok(upgrade.max_message_size(4 << 20).on_upgrade(move |socket| live::serve(socket, address, shutdown)))
+    Ok(upgrade.max_message_size(4 << 20).on_upgrade(move |socket| live::serve(socket, app, address, shutdown)))
 }
 
 async fn list_sessions(State(app): Shared, Query(q): Query<Target>) -> Reply {
@@ -337,6 +337,7 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
     }
     // To the end, so that nothing from another device gets in between.
     let _hands = app.hand(&body.address).await;
+    let typing = app.hold_typing(&body.address).await;
     let terminal = terminal(&app, &body.address)?;
     // A menu left open takes the message for its keys. While a person is asked something, `hc` refuses.
     let provider = terminal.provider.as_deref().and_then(Provider::parse);
@@ -367,6 +368,7 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
         }
         text = [&[text], &body.pictures[..]].concat().join("\n").trim().to_string();
     }
+    drop(typing);
     hc::send_text(&body.address, &text).await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -384,6 +386,7 @@ struct Keys {
 async fn keys(State(app): Shared, Json(body): Json<Keys>) -> Reply {
     terminal(&app, &body.address)?;
     let _hands = app.hand(&body.address).await;
+    let _typing = app.hold_typing(&body.address).await;
     let valid = |key: &String| {
         !key.starts_with('-') && (1..=16).contains(&key.len()) && key.chars().all(|c| c.is_ascii_graphic())
     };
@@ -400,12 +403,20 @@ async fn keys(State(app): Shared, Json(body): Json<Keys>) -> Reply {
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Whether these lines are on the screen, one right after the other but for empty ones.
+/// Whether this menu is the one that is open: its lines are on the screen, one right after the other
+/// but for empty ones, and below them is neither another option nor a place to type.
 pub fn shows(screen: &str, expected: &[String]) -> bool {
     let words = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
     let lines: Vec<String> = screen.lines().map(words).filter(|line| !line.is_empty()).collect();
     let expected: Vec<String> = expected.iter().map(|e| words(e)).filter(|line| !line.is_empty()).collect();
-    !expected.is_empty() && lines.windows(expected.len()).any(|part| part == expected)
+    let is_menu = |line: &String| {
+        let text = line.trim_start_matches(['│', '┃', '|', ' ']);
+        let number = text.trim_start_matches(|c: char| c.is_ascii_digit());
+        text.starts_with(['❯', '›', '▶', '➤', '>'])
+            || (number.len() < text.len() && (number.starts_with(". ") || number.starts_with(") ")))
+    };
+    let at = lines.windows(expected.len().max(1)).rposition(|part| part == expected);
+    at.is_some_and(|at| !lines[at + expected.len()..].iter().any(is_menu))
 }
 
 async fn interrupt(State(app): Shared, Json(body): Json<Target>) -> Reply {
@@ -497,6 +508,7 @@ async fn choices(State(app): Shared, Query(q): Query<Choices>) -> Result<Json<Ve
         return Ok(Json(list));
     }
     let _hands = app.hand(&q.address).await;
+    let _typing = app.hold_typing(&q.address).await;
     if let Some(list) = known() {
         return Ok(Json(list));
     }
@@ -523,6 +535,7 @@ async fn set_control(State(app): Shared, Json(body): Json<Control>) -> Result<Js
     // A page that goes away must not leave a menu open.
     let task = tokio::spawn(async move {
         let _hands = app.hand(&body.address).await;
+        let _typing = app.hold_typing(&body.address).await;
         free(&app, &body.address)?;
         let now = settings_of(&app, terminal.clone(), provider).await?;
         Hand { provider, address: &body.address }.set(&body.set, &body.to, &now).await?;
@@ -549,6 +562,7 @@ async fn set_control(State(app): Shared, Json(body): Json<Control>) -> Result<Js
 async fn learn_window(State(app): Shared, Json(body): Json<Target>) -> Result<Json<Settings>, ApiError> {
     let (terminal, provider) = agent(&app, &body.address)?;
     let _hands = app.hand(&body.address).await;
+    let _typing = app.hold_typing(&body.address).await;
     free(&app, &body.address)?;
     let size = Hand { provider, address: &body.address }.window().await?;
     if let Some(model) = settings_of(&app, terminal.clone(), provider).await?.model {

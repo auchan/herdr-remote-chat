@@ -145,6 +145,12 @@ impl App {
         hand.lock_owned().await
     }
 
+    /// Keeps what is typed into the live terminal waiting, while keys go to a menu or a message is put
+    /// together. Not while `hc send` runs: that itself waits for the person at the keyboard to finish.
+    pub async fn hold_typing(&self, address: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        self.hand(&format!("{address} typing")).await
+    }
+
     pub fn learn_window(&self, model: &str, size: u64) -> std::io::Result<()> {
         let mut windows = self.windows.lock().unwrap();
         windows.insert(model.to_string(), size);
