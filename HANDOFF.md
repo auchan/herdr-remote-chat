@@ -1,6 +1,6 @@
 # 交接说明
 
-用法和代码结构见 [README](README.md)。这里只记录代码里看不出来的决定。
+用法和代码结构见 [README](README.zh-CN.md)。README 默认英文，改动时要同时更新 `README.md` 和 `README.zh-CN.md`。这里只记录代码里看不出来的决定。
 
 ## 界面
 

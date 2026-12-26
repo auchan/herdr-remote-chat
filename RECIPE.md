@@ -56,7 +56,7 @@ Errors are one `blocked` line under the card, or in the save bar.
 - Windows locks a running program's file, so Update keeps trying to replace it for up to 15 seconds after stopping it.
 - Downloads exist for Windows x64 (also used on ARM), macOS and Linux, each x64 and ARM. The programs aren't code-signed, so a virus scanner may object. The macOS and Linux versions have not been used on a real desktop yet.
 - The port, 8787, is fixed in `config.js`.
-- With a Cloudflare domain, put a Cloudflare Access policy in front of it before adding the route. The README has the steps, in Chinese.
+- With a Cloudflare domain, put a Cloudflare Access policy in front of it before adding the route. The README has the steps.
 
 ## Done when
 

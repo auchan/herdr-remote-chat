@@ -1,14 +1,18 @@
 # herdr-remote-chat
 
-在手机上查看和指挥 herdr-core（`hc`）里的编码 Agent。一个 Rust 程序，内含网页界面，运行时不需要 Node。
+English | [简体中文](README.zh-CN.md)
 
-- 把 **Claude Code**、**Codex**、**Antigravity** 的会话显示成对话，工具调用和代码改动可以展开看
-- Agent 等待确认时，直接在手机上选择
-- 其他机器上的 Agent 和普通终端，显示终端画面并可以输入
+See and steer the coding agents in herdr-core (`hc`) from your phone. One Rust program with its web page built in; it doesn't need Node to run.
 
-## 开始使用
+- Shows **Claude Code**, **Codex** and **Antigravity** sessions as conversations, with tool calls and code changes you can expand
+- When an agent waits for an approval, choose the answer on your phone
+- For agents on other machines and for plain terminals, shows the terminal's screen and lets you type
 
-需要 Rust 和 Node 24（只在构建时用到）。
+The web page is in Chinese only for now; the desktop panel is in English.
+
+## Getting started
+
+You need Rust and Node 24 (only to build).
 
 ```powershell
 cd web; npm ci; npm run build; cd ..
@@ -16,73 +20,73 @@ cargo build --release
 .\target\release\herdr-remote-chat.exe
 ```
 
-启动后会打印一个登录链接，5 分钟内有效，只能用一次。
+It prints a sign-in link that works once, for 5 minutes.
 
-桌面插件（会顺便构建）：
+The desktop mod (this also builds the program):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-mod.ps1 -Build   # Windows
 ```
 ```sh
-scripts/install-mod.sh --build                                                        # macOS、Linux
+scripts/install-mod.sh --build                                                        # macOS, Linux
 ```
 
-装好后从命令面板打开一次 **Remote Chat**，以后服务会随 Herdr 自动启动，可以在面板里关闭。标题栏里的 **Remote** 按钮用圆点显示远程访问的状态，点它打开面板，也可以拖到别处。macOS 和 Linux 还没有在真机上完整测试过。
+Then open **Remote Chat** once from the command palette. From then on the service starts with Herdr; you can switch that off in the panel. The dot on the **Remote** button in the title bar shows the state of remote access. Click the button to open the panel, or drag it elsewhere. macOS and Linux haven't been fully tested on real machines yet.
 
-不从源码安装时，只需要 `mods/remote-chat/` 这个文件夹：面板里会出现 **Install** 按钮，从 GitHub Releases 下载编译好的程序，校验后放到 `~/.config/herdr-remote-chat/bin/`。这要等 GitHub 上发布了第一个版本后才能用。
+Without the source code, the folder `mods/remote-chat/` is all you need: the panel then has an **Install** button that downloads the built program from GitHub Releases, checks it and puts it in `~/.config/herdr-remote-chat/bin/`. This works once the first version is released on GitHub.
 
-## 用手机连接
+## Connecting a phone
 
-程序只监听 `127.0.0.1`。在网页的**设置**里选一种连接方式，再生成二维码用手机扫描。
+The program listens only on `127.0.0.1`. Choose a connection under **Connection** in the desktop panel (or in the web page's settings), then create a QR code and scan it with your phone.
 
-| 方式 | 地址 | 准备工作 |
+| Connection | Address | What it takes |
 |---|---|---|
-| Cloudflare 固定域名 | 你自己的域名 | 见下文 |
-| Tailscale | `设备名.xxx.ts.net` | 电脑和手机都装好 Tailscale 并登录；设备名会写入公开的证书日志 |
-| Cloudflare 临时地址 | 每次都变 | 安装 `cloudflared`；创建可能被限流 |
+| Cloudflare, your domain | Your own domain | See below |
+| Tailscale | `device.xxx.ts.net` | Tailscale installed and signed in on both the computer and the phone. The device name goes into public certificate logs |
+| Cloudflare, temporary address | Changes every time | `cloudflared` installed. Cloudflare may limit how many you can create |
 
-### Cloudflare 固定域名
+### Cloudflare with your own domain
 
-登录这个程序就等于能操作你的电脑，所以**先配置登录保护，再添加路由**：
+Whoever signs in to this program can control your computer, so **set up the login protection before you add the route**:
 
-1. Zero Trust → Access controls → Applications：为域名新建 Self-hosted 应用，只允许你自己的邮箱。
-2. Networking → Tunnels：新建隧道，复制 token。不要运行页面上的安装命令，隧道由本程序启动。
-3. 隧道的 Routes：添加 Published application，域名与第 1 步完全一致，Service URL 填 `http://127.0.0.1:8787`。
-4. 在本程序的设置里选"Cloudflare 固定域名"，填入地址和 token。
+1. Zero Trust → Access controls → Applications: create a Self-hosted application for the domain and allow only your own email address.
+2. Networking → Tunnels: create a tunnel and copy its token. Don't run the install command on that page; this program starts the tunnel.
+3. In the tunnel's Routes, add a Published application with exactly the domain from step 1 and the Service URL `http://127.0.0.1:8787`.
+4. In this program's settings choose "Cloudflare, your domain" and enter the address and the token.
 
-首次打开时会先经过 Cloudflare 登录，扫码链接里的配对码可能因此丢失，这时手动输入配对码即可。
+The first visit goes through Cloudflare's sign-in, which can lose the pairing code in the scanned link. If so, type the code in.
 
-## 环境变量
+## Environment variables
 
-| 变量 | 说明 |
+| Variable | Meaning |
 |---|---|
-| `HOST`、`PORT` | 默认 `127.0.0.1`、`8787` |
-| `HERDR_REMOTE_DATA_DIR` | 数据目录。默认是源码目录下的 `.data`，否则为 `~/.config/herdr-remote-chat` |
-| `BRIDGE_TOKEN` | 指定登录 token，否则自动生成 |
-| `CF_TUNNEL_TOKEN`、`CF_TUNNEL_URL`、`AUTO_TUNNEL=1` | 覆盖设置里保存的隧道配置 |
+| `HOST`, `PORT` | `127.0.0.1` and `8787` by default |
+| `HERDR_REMOTE_DATA_DIR` | The data folder. By default `.data` in the source folder, otherwise `~/.config/herdr-remote-chat` |
+| `BRIDGE_TOKEN` | Sets the login token instead of generating one |
+| `CF_TUNNEL_TOKEN`, `CF_TUNNEL_URL`, `AUTO_TUNNEL=1` | Override the saved tunnel settings |
 
-数据目录里的 `token.txt` 和 `config.json` 含有密钥，不要提交或分享。
+`token.txt` and `config.json` in the data folder hold secrets. Don't commit or share them.
 
-## 发布
+## Releasing
 
-1. 让 `mods/remote-chat/release.js` 里的 `VERSION` 与 `Cargo.toml` 的版本一致。插件的行为或界面变了，也要更新 `RECIPE.md` 和 `preview.png`。
-2. 推送 `v` 加版本号的 tag，例如 `v0.2.0`。`.github/workflows/release.yml` 会在各系统上编译、测试，再建一个草稿版本。
-3. 在 GitHub 上检查草稿并手动发布。发布之前，面板还下载不到它。
+1. Make `VERSION` in `mods/remote-chat/release.js` match the version in `Cargo.toml`. If the mod looks or behaves differently, update `RECIPE.md` and `preview.png` too.
+2. Push a tag made of `v` and the version, such as `v0.2.0`. `.github/workflows/release.yml` builds and tests on every system and then drafts a release.
+3. Check the draft on GitHub and publish it by hand. Until then the panel can't download it.
 
-## 开发
+## Development
 
 ```powershell
-cargo test                    # 后端测试
-cd web; npm test              # 前端测试
-cd web; npm run dev           # 热更新，/api 转发到 8787（可用 BRIDGE_URL 修改）
+cargo test                    # backend tests
+cd web; npm test              # web tests
+cd web; npm run dev           # live reload; /api goes to 8787 (change it with BRIDGE_URL)
 ```
 
-| 位置 | 内容 |
+| Where | What |
 |---|---|
-| `src/hc.rs` | 跟随 `hc events`，发送文字和按键 |
-| `src/sessions.rs` | 找到终端对应的会话文件 |
-| `src/parsers/` | 增量解析三种会话日志 |
-| `src/sync.rs` | 长轮询：客户端报告自己的位置，只返回变化 |
-| `src/access/` | cloudflared 和 Tailscale |
-| `web/src/` | React 界面，`lib/` 是逻辑，`components/` 是组件 |
-| `mods/remote-chat/` | Herdr 桌面插件 |
+| `src/hc.rs` | Follows `hc events`, sends text and keys |
+| `src/sessions.rs` | Finds the session file that belongs to a terminal |
+| `src/parsers/` | Reads the three kinds of session logs as they grow |
+| `src/sync.rs` | Long polling: the client says where it is and gets only what changed |
+| `src/access/` | cloudflared and Tailscale |
+| `web/src/` | The React page: logic in `lib/`, components in `components/` |
+| `mods/remote-chat/` | The Herdr desktop mod |
