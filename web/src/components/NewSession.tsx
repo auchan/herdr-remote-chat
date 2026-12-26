@@ -102,18 +102,18 @@ const inside = (path: string, name: string) => {
   return path.endsWith(slash) ? path + name : path + slash + name;
 };
 
-/** A space in a folder of the computer, with its first terminal. */
-export function NewSpace({ onClose }: { onClose: () => void }) {
+/** A space in a folder of the computer or another machine, with its first terminal. */
+export function NewSpace({ machine, onClose }: { machine: string | null; onClose: () => void }) {
   const [typed, setTyped] = useState("");
   const [listed, setListed] = useState<{ path: string; parent: string | null; folders: string[] } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [agent, setAgent] = useState<Provider | null>(null);
-  const installed = useInstalled(null, true);
-  const recent = useStore((s) => s.spaces).filter((s) => !s.machine && s.folder);
+  const installed = useInstalled(machine, true);
+  const recent = useStore((s) => s.spaces).filter((s) => s.machine === machine && s.folder);
   const { starting, error, start } = useStart(onClose);
 
   const visit = (path: string) =>
-    api.folders(path).then(
+    api.folders(path, machine).then(
       (list) => (setListed(list), setTyped(list.path), setProblem(null)),
       (e: Error) => setProblem(e.message),
     );
@@ -133,12 +133,12 @@ export function NewSpace({ onClose }: { onClose: () => void }) {
   );
   const folders = [...new Set(recent.map((s) => s.folder))].slice(0, 6);
   return (
-    <Sheet title={w.newSpace} onClose={onClose}>
+    <Sheet title={machine ? w.newSpaceOn(machine) : w.newSpace} onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          void start({ folder: typed }, agent);
+          void start({ folder: typed, machine }, agent);
         }}
       >
         <label className="block">

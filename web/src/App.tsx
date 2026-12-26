@@ -19,7 +19,7 @@ export function App() {
   const selected = useStore((s) => s.selected);
   const wide = useStore((s) => s.wide);
   const [settings, setSettings] = useState(false);
-  const [newSpace, setNewSpace] = useState(false);
+  const [newSpace, setNewSpace] = useState<{ machine: string | null } | null>(null);
   const { sidebar } = useLook();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("list") === "collapsed");
   const collapse = (to: boolean) => {
@@ -34,7 +34,7 @@ export function App() {
 
   if (connection === "login") return <Login />;
   const hidden = collapsed && sidebar === "hide";
-  const list = <AgentList onSettings={() => setSettings(true)} onCollapse={() => collapse(true)} onNewSpace={() => setNewSpace(true)} />;
+  const list = <AgentList onSettings={() => setSettings(true)} onCollapse={() => collapse(true)} onNewSpace={(machine) => setNewSpace({ machine })} />;
   return (
     <div className="flex h-dvh flex-col bg-side">
       {connection === "offline" && (
@@ -54,7 +54,7 @@ export function App() {
             </Sidebar>
           )}
           <main className={`flex min-w-0 flex-1 flex-col pr-2 pb-2 ${hidden ? "pl-2" : ""}`}>
-            <TabBar onNewSpace={() => setNewSpace(true)} onShowList={hidden ? () => collapse(false) : undefined} />
+            <TabBar onNewSpace={() => setNewSpace({ machine: null })} onShowList={hidden ? () => collapse(false) : undefined} />
             <Panes />
           </main>
         </div>
@@ -69,7 +69,7 @@ export function App() {
             </div>
           : <p className="grid h-full place-content-center p-6 text-sm text-faint">{w.connecting}</p>}
         </main>}
-      {newSpace && <NewSpace onClose={() => setNewSpace(false)} />}
+      {newSpace && <NewSpace machine={newSpace.machine} onClose={() => setNewSpace(null)} />}
       <Ending />
       {settings && <Settings onClose={() => setSettings(false)} />}
     </div>

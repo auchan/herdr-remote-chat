@@ -34,6 +34,12 @@ export interface Space {
   tabs: Arrangement[];
 }
 
+/** Another computer in Herdr. */
+export interface Machine {
+  name: string;
+  state: "connecting" | "connected" | "needs_login" | "unreachable";
+}
+
 export interface ToolCall {
   id: string;
   name: string;
@@ -107,7 +113,7 @@ export interface ChatUpdate {
 }
 
 export interface SyncUpdate {
-  agents?: { rev: number; terminals: Terminal[]; spaces: Space[]; error: string | null };
+  agents?: { rev: number; terminals: Terminal[]; spaces: Space[]; machines?: Machine[]; error: string | null };
   access?: AccessStatus & { rev: number };
   chats?: ChatUpdate[];
   screens?: { address: string; hash: string; text: string }[];

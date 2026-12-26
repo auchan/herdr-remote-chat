@@ -65,8 +65,8 @@ export const api = {
   end: (address: string) => post("/api/end", { address }),
   interrupt: (address: string) => post("/api/interrupt", { address }),
   agents: (machine: string | null) => get<{ installed: Provider[] }>("/api/agents", machine ? { machine } : {}),
-  folders: (path: string) => get<{ path: string; parent: string | null; folders: string[] }>("/api/folders", { path }),
-  startTerminal: (where: { space: string } | { folder: string }, agent: Provider | null) =>
+  folders: (path: string, machine: string | null) => get<{ path: string; parent: string | null; folders: string[] }>("/api/folders", machine ? { path, machine } : { path }),
+  startTerminal: (where: { space: string } | { folder: string; machine: string | null }, agent: Provider | null) =>
     post<{ address: string }>("/api/terminals", { ...where, agent }),
   accessSettings: () => get<AccessSettings>("/api/access"),
   saveAccess: (settings: Omit<AccessSettings, "hasTunnelToken" | "saved"> & { tunnelToken?: string }) =>

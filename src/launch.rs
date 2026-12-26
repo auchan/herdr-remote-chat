@@ -67,6 +67,21 @@ pub async fn installed(machine: Option<&str>) -> Result<Vec<&'static str>, Failu
     Ok(found_in(&out))
 }
 
+const NO_FOLDER: &str = "no-folder";
+
+/// A folder of another machine, its home if `path` is empty: its full path and the folders in it.
+pub async fn folders(machine: &str, path: &str) -> Result<Option<(String, Vec<String>)>, Failure> {
+    let script = format!(
+        r#"cd -- "${{1:-$HOME}}" 2>/dev/null || {{ echo {NO_FOLDER}; exit 0; }}
+pwd; for d in */; do [ -d "$d" ] && printf '%s\n' "${{d%/}}"; done; true"#
+    );
+    let argv = ["sh", "-c", &script, "sh", path].map(str::to_string);
+    let out = hc::exec(&argv, Some(machine), Duration::from_secs(20)).await?;
+    let mut lines = out.lines().map(str::to_string);
+    let path = lines.next().filter(|first| first.starts_with('/'));
+    Ok(path.map(|path| (path, lines.collect())))
+}
+
 /// A profile may print things of its own around the answer.
 pub fn found_in(out: &str) -> Vec<&'static str> {
     let found: Vec<&str> = out.split(FOUND).skip(1).filter_map(|s| s.split_whitespace().next()).collect();

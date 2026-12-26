@@ -5,7 +5,9 @@ use herdr_remote_chat::access::{LogLine, read_log_line};
 use herdr_remote_chat::app::App;
 use herdr_remote_chat::auth::Pairing;
 use herdr_remote_chat::config::{Config, valid_public_url};
-use herdr_remote_chat::hc::{Applied, Snapshot, apply_event, is_valid_address, terminal_from, terminals_of};
+use herdr_remote_chat::hc::{
+    Applied, Snapshot, apply_event, is_valid_address, machines_from, terminal_from, terminals_of,
+};
 use herdr_remote_chat::launch::{agent_argv, command_of, found_in};
 use herdr_remote_chat::live::{Sizing, attached, styled_lines};
 use herdr_remote_chat::pictures::Sent;
@@ -74,6 +76,18 @@ fn events_update_terminals() {
     assert_eq!(apply_event(&mut records, &json!({"method":"heartbeat"})), Applied::Nothing);
     assert_eq!(apply_event(&mut records, &event("created", "t9", json!({}))), Applied::NeedsSnapshot);
     assert_eq!(apply_event(&mut records, &event("status", "t9", json!({}))), Applied::NeedsSnapshot);
+}
+
+#[test]
+fn a_machine_is_listed_without_terminals_but_not_an_agents_sandbox() {
+    let list = json!({"machines":[
+        {"name":"vps","state":"connected","temporary":false},
+        {"name":"box","state":"connected","temporary":true},
+        {"name":"old","state":"unreachable"},
+    ]});
+    let names: Vec<_> = machines_from(&list).unwrap().into_iter().map(|m| (m.name, m.state)).collect();
+    assert_eq!(names, [("vps".into(), "connected".into()), ("old".into(), "unreachable".to_string())]);
+    assert!(machines_from(&json!({"error":{}})).is_none());
 }
 
 #[test]

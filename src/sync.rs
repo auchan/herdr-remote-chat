@@ -73,6 +73,7 @@ pub struct Agents {
     pub rev: u64,
     pub terminals: Vec<Terminal>,
     pub spaces: Vec<Space>,
+    pub machines: Vec<crate::hc::Machine>,
     pub error: Option<String>,
 }
 
@@ -137,6 +138,7 @@ pub async fn wait_for_update(app: &Arc<App>, at: &Position, hold: Duration) -> U
                     rev: snapshot.rev,
                     terminals: snapshot.terminals.clone(),
                     spaces: snapshot.spaces.clone(),
+                    machines: snapshot.machines.clone(),
                     error: snapshot.error.clone(),
                 });
             }

@@ -163,7 +163,9 @@ function SpaceRow({ space, index, selected, onClick }: { space: Space; index: nu
   );
 }
 
-function Machine({ name, searching, children }: { name: string | null; searching: boolean; children: ReactNode }) {
+/** A computer's spaces under its name. It stays when it has none, so that one can be started there. */
+function MachineSpaces({ name, searching, onNewSpace, children }: { name: string | null; searching: boolean; onNewSpace: () => void; children: ReactNode }) {
+  const state = useStore((s) => (name ? s.machines.find((m) => m.name === name)?.state : "connected"));
   const key = `folded:${name ?? ""}`;
   const [saved, setFolded] = useState(() => localStorage.getItem(key) !== null);
   const folded = saved && !searching;
@@ -174,34 +176,68 @@ function Machine({ name, searching, children }: { name: string | null; searching
   };
   const Icon = name ? Server : Monitor;
   const Chevron = folded ? ChevronRight : ChevronDown;
+  const connected = state === "connected";
   return (
     <div>
-      <h3>
+      <h3 className="relative">
         <button
           type="button"
           aria-expanded={!folded}
+          title={name && state === "needs_login" ? w.machineLogin(name) : undefined}
           onClick={fold}
           className="flex h-[1.625rem] w-full items-center gap-[0.4375rem] rounded-[0.4375rem] px-2 text-[0.6875rem] text-faint hover:bg-fill touch:min-h-11 touch:text-[0.8125rem]"
         >
           <Icon size="0.8125rem" strokeWidth={1.5} className="shrink-0" />
-          <span className="truncate">{name ?? w.thisComputer}</span>
-          <Chevron size="0.75rem" className="ml-auto shrink-0" />
+          <span className="min-w-0 flex-1 truncate text-left">{name ?? w.thisComputer}</span>
+          {state && !connected && <span className="shrink-0">{w.machineStates[state] ?? state}</span>}
+          {connected && <span className="w-5 shrink-0 touch:w-10" />}
+          {state && <span className={`size-1.5 shrink-0 rounded-full ${connected ? "bg-good" : "bg-faint"}`} />}
+          <Chevron size="0.75rem" className="shrink-0" />
         </button>
+        {connected && (
+          <IconButton
+            label={name ? w.newSpaceOn(name) : w.newSpace}
+            className="absolute! top-1/2 right-[2.125rem] size-5! -translate-y-1/2 rounded-md! text-faint! hover:text-fg! touch:size-10!"
+            onClick={onNewSpace}
+          >
+            <Plus size="0.75rem" />
+          </IconButton>
+        )}
       </h3>
       {!folded && children}
     </div>
   );
 }
 
-function SpaceList({ spaces, searching, current, onPick }: { spaces: Space[]; searching: boolean; current: string | null; onPick: (id: string) => void }) {
-  const machines = [...new Set(spaces.map((s) => s.machine))];
-  return machines.map((machine) => {
-    const list = (
+type SpaceListProps = { spaces: Space[]; searching: boolean; current: string | null; onPick: (id: string) => void; onNewSpace: (machine: string | null) => void };
+
+function SpaceList({ spaces, searching, current, onPick, onNewSpace }: SpaceListProps) {
+  const machines = useStore((s) => s.machines);
+  const others = [...new Set([...machines.map((m) => m.name), ...spaces.flatMap((s) => s.machine ?? [])])].sort();
+  return [null, ...others].map((machine) => {
+    const mine = spaces.some((s) => s.machine === machine);
+    if (!mine && searching) return null;
+    const list = mine && (
       <ul key={machine}>
         {spaces.map((s, i) => s.machine === machine && <SpaceRow key={s.id} space={s} index={i} selected={s.id === current} onClick={() => onPick(s.id)} />)}
       </ul>
     );
-    return machines.length > 1 ? <Machine key={machine} name={machine} searching={searching}>{list}</Machine> : list;
+    if (!others.length) return list;
+    const up = !machine || machines.some((m) => m.name === machine && m.state === "connected");
+    return (
+      <MachineSpaces key={machine} name={machine} searching={searching} onNewSpace={() => onNewSpace(machine)}>
+        {list || (up && (
+          <button
+            type="button"
+            onClick={() => onNewSpace(machine)}
+            className="flex h-7 w-full items-center gap-[0.4375rem] rounded-[0.4375rem] px-2 text-[0.75rem] text-faint hover:bg-fill hover:text-fg touch:h-11 touch:text-[0.875rem]"
+          >
+            <Plus size="0.75rem" className="shrink-0" />
+            <span className="truncate">{w.newSpaceThere}</span>
+          </button>
+        ))}
+      </MachineSpaces>
+    );
   });
 }
 
@@ -267,7 +303,7 @@ function Lists({ split, spaces, agents }: { split: boolean; spaces: [ReactNode, 
   );
 }
 
-export function AgentList({ onSettings, onCollapse, onNewSpace }: { onSettings: () => void; onCollapse: () => void; onNewSpace: () => void }) {
+export function AgentList({ onSettings, onCollapse, onNewSpace }: { onSettings: () => void; onCollapse: () => void; onNewSpace: (machine: string | null) => void }) {
   const terminals = useStore((s) => s.terminals);
   const spaces = useStore((s) => s.spaces);
   const wide = useStore((s) => s.wide);
@@ -316,12 +352,13 @@ export function AgentList({ onSettings, onCollapse, onNewSpace }: { onSettings: 
         : <Lists
             split={wide}
             spaces={[
-              <Heading key="heading" action={<IconButton label={w.newSpace} className="size-6! rounded-md! touch:size-10!" onClick={onNewSpace}><Plus size="0.875rem" /></IconButton>}>{w.spaces}</Heading>,
+              <Heading key="heading" action={<IconButton label={w.newSpace} className="size-6! rounded-md! touch:size-10!" onClick={() => onNewSpace(null)}><Plus size="0.875rem" /></IconButton>}>{w.spaces}</Heading>,
               <SpaceList
                 key="list"
                 spaces={foundSpaces}
                 searching={words.length > 0}
                 current={wide ? front : filter}
+                onNewSpace={onNewSpace}
                 onPick={(id) => (wide ? frontSpace(id) : setOnly(id === filter ? null : id))}
               />,
             ]}

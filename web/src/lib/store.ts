@@ -7,7 +7,7 @@ import {
   toNewTab, type Workspace,
 } from "./panes";
 import { mergeMessages, sameMessage } from "./turns";
-import type { AccessStatus, ChatUpdate, Message, Position, Provider, Space, SyncUpdate, Terminal } from "./types";
+import type { AccessStatus, ChatUpdate, Message, Position, Machine, Provider, Space, SyncUpdate, Terminal } from "./types";
 
 /** A picture already on the terminal's machine, and one to show here meanwhile. */
 export interface SentPicture {
@@ -43,6 +43,7 @@ interface State {
   connection: Connection;
   terminals: Terminal[] | null;
   spaces: Space[];
+  machines: Machine[];
   coreError: string | null;
   access: AccessStatus | null;
   /** Kept for every terminal seen, so that switching back is instant. */
@@ -71,6 +72,7 @@ let state: State = {
   connection: "connecting",
   terminals: null,
   spaces: [],
+  machines: [],
   coreError: null,
   access: null,
   chats: {},
@@ -121,7 +123,7 @@ export const useChat = (address: string) => useStore((s) => s.chats[address] ?? 
 function applyUpdate(update: SyncUpdate) {
   if (update.agents) {
     revisions.agents = update.agents.rev;
-    const { terminals, spaces, error } = update.agents;
+    const { terminals, spaces, machines = [], error } = update.agents;
     for (const { address, provider } of terminals) {
       if (!provider) continue;
       const before = state.terminals?.find((t) => t.address === address);
@@ -129,7 +131,7 @@ function applyUpdate(update: SyncUpdate) {
       if (before && !before.provider && !state.starting[address] && shownAddresses(state).includes(address)) setView(address, "terminal");
       started(address);
     }
-    set({ terminals, spaces, coreError: error });
+    set({ terminals, spaces, machines, coreError: error });
     // While Herdr can't be reached the list may be empty; that closes nothing.
     if (!error) settle();
   }

@@ -562,6 +562,8 @@ async fn agents(Query(q): Query<Machine>) -> Reply {
 struct Folder {
     #[serde(default)]
     path: String,
+    /// None for this computer.
+    machine: Option<String>,
 }
 
 #[cfg(windows)]
@@ -575,8 +577,16 @@ fn is_hidden(_: &std::fs::DirEntry) -> bool {
     false // by their names
 }
 
-/// The folders in a folder of this computer, to choose where to start.
+/// The folders in a folder, to choose where to start.
 async fn folders(State(app): Shared, Query(q): Query<Folder>) -> Reply {
+    let bad_folder = || ApiError::bad_request("bad_folder", "This folder cannot be opened");
+    if let Some(machine) = &q.machine {
+        valid_machine(Some(machine))?;
+        let (path, mut names) = launch::folders(machine, q.path.trim()).await?.ok_or_else(bad_folder)?;
+        names.sort_by_key(|name| name.to_lowercase());
+        let parent = path.rsplit_once('/').filter(|_| path != "/").map(|(up, _)| if up.is_empty() { "/" } else { up });
+        return Ok(Json(json!({ "path": path, "parent": parent, "folders": names })));
+    }
     let path = if q.path.trim().is_empty() { app.home.clone() } else { PathBuf::from(q.path.trim()) };
     let list = blocking(move || {
         let mut names: Vec<String> = std::fs::read_dir(&path)?
@@ -590,7 +600,7 @@ async fn folders(State(app): Shared, Query(q): Query<Folder>) -> Reply {
         Ok::<_, std::io::Error>(json!({ "path": path.to_string_lossy(), "parent": parent, "folders": names }))
     })
     .await?;
-    list.map(Json).map_err(|_| ApiError::bad_request("bad_folder", "This folder cannot be opened"))
+    list.map(Json).map_err(|_| bad_folder())
 }
 
 #[derive(Deserialize)]
@@ -599,6 +609,8 @@ struct NewTerminal {
     /// An existing space, or none for a new one in `folder`.
     space: Option<String>,
     folder: Option<String>,
+    /// Where the new space goes; none for this computer.
+    machine: Option<String>,
     /// None for a plain shell.
     agent: Option<String>,
 }
@@ -620,7 +632,12 @@ async fn start_terminal(State(app): Shared, Json(body): Json<NewTerminal>) -> Re
             (id, space.machine, space.folder)
         }
         None => {
-            (format!("sp{:032x}", rand::random::<u128>()), None, body.folder.unwrap_or_default().trim().to_string())
+            valid_machine(body.machine.as_deref())?;
+            let folder = body.folder.unwrap_or_default().trim().to_string();
+            if body.machine.is_some() && !folder.starts_with('/') {
+                return Err(ApiError::bad_request("bad_folder", "This folder cannot be opened"));
+            }
+            (format!("sp{:032x}", rand::random::<u128>()), body.machine, folder)
         }
     };
     if machine.is_none() {

@@ -49,12 +49,43 @@ pub struct Terminal {
     pub raw_title: String,
 }
 
+/// Another computer added to Herdr, whether or not anything runs there.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Machine {
+    pub name: String,
+    /// connecting, connected, needs_login or unreachable.
+    pub state: String,
+}
+
+/// What `hc machine ls` lists, but for the short-lived ones of agents, which Herdr leaves out too.
+pub fn machines_from(list: &Value) -> Option<Vec<Machine>> {
+    let kept = list["machines"].as_array()?.iter().filter(|m| m["temporary"] != true);
+    let text = |m: &Value, key: &str| m[key].as_str().map(str::to_string);
+    Some(kept.filter_map(|m| Some(Machine { name: text(m, "name")?, state: text(m, "state")? })).collect())
+}
+
+/// Nothing tells of changes to them, so ask as often as Herdr does.
+async fn watch_machines(tx: watch::Sender<Vec<Machine>>) {
+    loop {
+        let list = hc(&["machine", "ls", "--json"], QUICK).await.ok();
+        if let Some(machines) = list.and_then(|out| machines_from(&serde_json::from_str(&out).ok()?)) {
+            tx.send_if_modified(|known| {
+                let changed = *known != machines;
+                *known = machines;
+                changed
+            });
+        }
+        tokio::time::sleep(Duration::from_secs(15)).await;
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     /// Increases with every change, and across restarts of the bridge.
     pub rev: u64,
     pub terminals: Vec<Terminal>,
     pub spaces: Vec<Space>,
+    pub machines: Vec<Machine>,
     pub error: Option<String>,
 }
 
@@ -200,9 +231,11 @@ pub fn apply_event(records: &mut Records, line: &Value) -> Applied {
 pub async fn watch_terminals(tx: watch::Sender<Snapshot>, home: PathBuf) {
     // Read on the side: a machine that is away takes its time to say so.
     let documents = watch::Sender::new(Documents::new());
+    let machines = watch::Sender::new(Vec::new());
+    tokio::spawn(watch_machines(machines.clone()));
     loop {
         // Ok means a fresh snapshot is due: reconnect at once.
-        if let Err(message) = follow(&tx, &documents, &home).await {
+        if let Err(message) = follow(&tx, &documents, &machines, &home).await {
             tx.send_if_modified(|s| {
                 let changed = s.error.as_ref() != Some(&message);
                 if changed {
@@ -227,7 +260,12 @@ fn snapshot(records: &Records, documents: &Documents, home: &Path) -> (Vec<Termi
     (terminals, spaces::spaces_of(documents, records, &spaces::saved_colors(home)))
 }
 
-async fn follow(tx: &watch::Sender<Snapshot>, documents: &watch::Sender<Documents>, home: &Path) -> Result<(), String> {
+async fn follow(
+    tx: &watch::Sender<Snapshot>,
+    documents: &watch::Sender<Documents>,
+    machines: &watch::Sender<Vec<Machine>>,
+    home: &Path,
+) -> Result<(), String> {
     /// Foreground programs change without an event, so start over now and then (about 20 ms).
     const RESNAPSHOT: Duration = Duration::from_secs(30);
 
@@ -239,10 +277,14 @@ async fn follow(tx: &watch::Sender<Snapshot>, documents: &watch::Sender<Document
     let mut records = Records::new();
     let mut connected = false;
     let mut spaces_read = documents.subscribe();
+    let mut machines_read = machines.subscribe();
     let read_spaces = |records: &Records| {
         let here = std::iter::once(String::new());
         let others = records.keys().filter_map(|a| Some(a.split_once('/')?.0.to_string()));
-        let machines: BTreeSet<String> = here.chain(others).collect();
+        // Its spaces can outlive their terminals.
+        let up: Vec<String> =
+            machines.borrow().iter().filter(|m| m.state == "connected").map(|m| m.name.clone()).collect();
+        let machines: BTreeSet<String> = here.chain(others).chain(up).collect();
         let documents = documents.clone();
         tokio::spawn(async move {
             let read = spaces::read_documents(machines.into_iter().collect()).await;
@@ -261,6 +303,10 @@ async fn follow(tx: &watch::Sender<Snapshot>, documents: &watch::Sender<Document
         let limit = if connected { RESNAPSHOT.saturating_sub(started.elapsed()) } else { Duration::from_secs(10) };
         let applied = tokio::select! {
             _ = spaces_read.changed(), if connected => Applied::Changed,
+            _ = machines_read.changed(), if connected => {
+                read_spaces(&records);
+                Applied::Changed
+            }
             line = timeout(limit, lines.next_line()) => {
                 let line = match line {
                     Ok(Ok(Some(line))) => line,
@@ -286,13 +332,15 @@ async fn follow(tx: &watch::Sender<Snapshot>, documents: &watch::Sender<Document
                     read_spaces(&records);
                 }
                 let known = spaces_read.borrow_and_update().clone();
+                let machines = machines_read.borrow_and_update().clone();
                 let (seen, home) = (records.clone(), home.to_path_buf());
                 let work = tokio::task::spawn_blocking(move || snapshot(&seen, &known, &home));
                 let Ok((terminals, spaces)) = work.await else { continue };
                 tx.send_if_modified(|s| {
-                    let changed = s.terminals != terminals || s.spaces != spaces || s.error.is_some();
+                    let changed =
+                        s.terminals != terminals || s.spaces != spaces || s.machines != machines || s.error.is_some();
                     if changed {
-                        *s = Snapshot { rev: s.rev + 1, terminals, spaces, error: None };
+                        *s = Snapshot { rev: s.rev + 1, terminals, spaces, machines, error: None };
                     }
                     changed
                 });
