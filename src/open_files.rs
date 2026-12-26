@@ -39,20 +39,23 @@ fn holders(path: &std::path::Path) -> Vec<u32> {
     }
 }
 
-#[cfg(target_os = "linux")]
+/// The system reports real paths, so links on the way to a candidate (such as macOS's /var) are
+/// resolved before comparing.
+#[cfg(not(windows))]
 pub fn held_by(pid: u32, candidates: &[PathBuf]) -> Option<PathBuf> {
-    let open: Vec<PathBuf> = std::fs::read_dir(format!("/proc/{pid}/fd"))
-        .ok()?
-        .flatten()
-        .filter_map(|fd| std::fs::read_link(fd.path()).ok())
-        .collect();
-    candidates.iter().find(|path| open.contains(path)).cloned()
+    let open = open_files(pid)?;
+    candidates.iter().find(|path| path.canonicalize().is_ok_and(|real| open.contains(&real))).cloned()
+}
+
+#[cfg(target_os = "linux")]
+fn open_files(pid: u32) -> Option<Vec<PathBuf>> {
+    let fds = std::fs::read_dir(format!("/proc/{pid}/fd")).ok()?;
+    Some(fds.flatten().filter_map(|fd| std::fs::read_link(fd.path()).ok()).collect())
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-pub fn held_by(pid: u32, candidates: &[PathBuf]) -> Option<PathBuf> {
+fn open_files(pid: u32) -> Option<Vec<PathBuf>> {
     let out = std::process::Command::new("lsof").args(["-Fn", "-p", &pid.to_string()]).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
-    let open: Vec<&str> = text.lines().filter_map(|line| line.strip_prefix('n')).collect();
-    candidates.iter().find(|path| open.iter().any(|o| std::path::Path::new(o) == path.as_path())).cloned()
+    Some(text.lines().filter_map(|line| line.strip_prefix('n')).map(PathBuf::from).collect())
 }
