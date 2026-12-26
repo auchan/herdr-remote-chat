@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Columns2, Monitor, PanelLeft, Plus, Search, Server, Settings2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Columns2, Monitor, PanelLeft, Plus, Search, Server, Settings } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { dragTerminal } from "../lib/drag";
 import { markOf, projectOf, providerName, timeAgo } from "../lib/format";
@@ -342,7 +342,7 @@ export function AgentList({ onSettings, onCollapse, onNewSpace }: { onSettings: 
       <footer className="flex shrink-0 items-center gap-2 border-t border-line py-1 pr-2 pl-4 text-[0.75rem] text-muted touch:pb-[max(0.25rem,env(safe-area-inset-bottom))]">
         <span className={`size-1.5 rounded-full ${online ? "bg-good" : "bg-faint"}`} />
         <span className="min-w-0 flex-1 truncate">{online ? w.phases.online : w.connecting}</span>
-        <IconButton label={w.settings} onClick={onSettings}><Settings2 size="0.9375rem" /></IconButton>
+        <IconButton label={w.settings} onClick={onSettings}><Settings size="0.9375rem" /></IconButton>
       </footer>
     </div>
   );
@@ -382,7 +382,7 @@ export function AgentRail({ onSettings, onExpand }: { onSettings: () => void; on
           </button>
         ))}
       </nav>
-      <IconButton label={w.settings} onClick={onSettings}><Settings2 size="0.9375rem" /></IconButton>
+      <IconButton label={w.settings} onClick={onSettings}><Settings size="0.9375rem" /></IconButton>
     </div>
   );
 }
