@@ -53,8 +53,8 @@ Herdr 装别人的插件时只复制 `mods/<名字>/`，不会运行安装脚本
 - 在 `src/controls.rs`。读：会话日志加上终端画面底部的状态栏。改：像人一样操作 Agent 自己的菜单（`/model`、`/effort`、`/permissions`、Shift+Tab），改完再读一次确认。菜单的样子以 Claude Code 2.1.358、Codex 0.179.0、Antigravity 1.6.4 为准，它们改版后先查这里；测试里有各家菜单的样本。
 - Claude Code 和 Codex 用"仅本次会话"，不动用户的默认设置；Antigravity 没有这个选项，会存成它的默认值。
 - 只在 Agent 空闲时操作，每个终端一把锁，结束或出错都会关掉菜单。`hc send` 会等桌面上没写完的草稿；它对斜杠命令会空等 5 秒，所以菜单一出现就不再等它。
-- 对话有内容时，Claude Code 换模型会提醒要重读全部历史；返回 `unsure`，网页问过用户后带 `sure` 再发一次。
-- 模型列表从菜单读，缓存 30 分钟。上下文总容量：Codex 在日志里；另外两个用 `/context` 问，存在 `windows.json`。Claude Code 的状态栏里有百分比时直接用。
+- 切换不做二次确认（用户要求）：Claude Code 换模型时提醒要重读历史、Codex 开完全访问时的提问，都由 bridge 直接答"是"。
+- 模型列表从菜单读，缓存 30 分钟。上下文总容量：Codex 在日志里；另外两个用 `/context` 问，存在 `windows.json`。Claude Code 的状态栏里有百分比时直接用，总容量由用量除以百分比推算（`estimated_window`）；推不出来时，打开上下文面板会自动问。
 - 权限的叫法跟各家官方一致（`i18n.ts` 的 `agentModes`）：Codex 照它 VS Code 扩展里的中文语言包，Claude Code 照官方中文文档（它界面上的标签只有英文），Antigravity 没有中文，按英文译。
 - 其他文件走 `POST /api/files`，发送时把路径附在文字后面。`hc put` 会把文件名里的中文换成下划线。
 

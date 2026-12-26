@@ -437,11 +437,6 @@ impl From<Trouble> for ApiError {
             Trouble::Menu => {
                 Self::new(StatusCode::BAD_GATEWAY, "menu", "The agent's menu did not open. Use its terminal.")
             }
-            Trouble::Unsure => Self::new(
-                StatusCode::CONFLICT,
-                "unsure",
-                "The next answer will be slower and use more tokens: the whole conversation is read again.",
-            ),
             Trouble::Unavailable => {
                 Self::new(StatusCode::CONFLICT, "unavailable", "The agent does not offer this here.")
             }
@@ -485,8 +480,6 @@ struct Control {
     /// model, effort or mode.
     set: String,
     to: String,
-    #[serde(default)]
-    sure: bool,
 }
 
 async fn set_control(State(app): Shared, Json(body): Json<Control>) -> Result<Json<Settings>, ApiError> {
@@ -499,7 +492,7 @@ async fn set_control(State(app): Shared, Json(body): Json<Control>) -> Result<Js
         let _hands = app.hand(&body.address).await;
         free(&app, &body.address)?;
         let now = settings_of(&app, terminal.clone(), provider).await?;
-        Hand { provider, address: &body.address }.set(&body.set, &body.to, &now, body.sure).await?;
+        Hand { provider, address: &body.address }.set(&body.set, &body.to, &now).await?;
         let started = Instant::now();
         loop {
             let now = settings_of(&app, terminal.clone(), provider).await?;

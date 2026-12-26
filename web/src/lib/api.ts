@@ -59,8 +59,8 @@ export const api = {
     post<{ path: string }>(`/api/files?${new URLSearchParams({ address, name: file.name })}`, new Blob([file], { type: "application/octet-stream" })),
   controls: (address: string) => get<Controls>("/api/controls", { address }),
   choices: (address: string, of: "model" | "effort") => get<Choice[]>("/api/controls/choices", { address, of }),
-  control: (address: string, set: "model" | "effort" | "mode", to: string, sure = false) =>
-    post<Controls>("/api/controls", { address, set, to, sure }),
+  control: (address: string, set: "model" | "effort" | "mode", to: string) =>
+    post<Controls>("/api/controls", { address, set, to }),
   contextWindow: (address: string) => post<Controls>("/api/controls/window", { address }),
   interrupt: (address: string) => post("/api/interrupt", { address }),
   agents: (machine: string | null) => get<{ installed: Provider[] }>("/api/agents", machine ? { machine } : {}),

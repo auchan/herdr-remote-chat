@@ -397,7 +397,7 @@ fn terminals_open_only_for_our_own_page() {
 
 #[test]
 fn settings_come_from_the_foot_of_the_screen() {
-    use herdr_remote_chat::controls::{merged, on_screen, same, window_size};
+    use herdr_remote_chat::controls::{estimated_window, merged, on_screen, same, window_size};
     use herdr_remote_chat::parsers::Provider;
 
     let claude = "● plan mode on\n────\n❯ \n────\n  Opus 5.6 | effort: medium | ctx ●○○○○ 11% | 5h ○ 2% (4h)\n  ⏵⏵ accept edits on (shift+tab to cycle)";
@@ -417,6 +417,10 @@ fn settings_come_from_the_foot_of_the_screen() {
 
     assert!(same("gpt-6.1-terra", "GPT-6.1 Terra") && !same("GPT-6-Sol", "GPT-6.1-Sol"));
     assert_eq!(window_size("Gemini Helium (Medium) · 0/512.0k tokens (0.0%)"), Some(512_000));
+    assert_eq!(estimated_window(42_292, 11), Some(400_000));
+    assert_eq!(estimated_window(243_355, 61), Some(400_000));
+    assert_eq!(estimated_window(19_300, 2), Some(1_000_000));
+    assert_eq!(estimated_window(19_300, 0), None);
     assert_eq!(window_size("it read 3/4 files, 12 tokens"), None);
 }
 

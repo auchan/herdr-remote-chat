@@ -114,7 +114,15 @@ impl App {
         let seen = controls::on_screen(provider, screen);
         if log.window.is_none() {
             let model = controls::merged(provider, log.clone(), seen.clone()).model;
-            log.window = model.and_then(|m| self.windows.lock().unwrap().get(&m).copied());
+            let mut windows = self.windows.lock().unwrap();
+            log.window = model.as_ref().and_then(|m| windows.get(m).copied());
+            if let (None, Some(used), Some(percent)) = (log.window, log.used, seen.percent) {
+                log.window = controls::estimated_window(used, percent);
+                // Few percent say little, and a later look will know better.
+                if let (Some(model), Some(size), 20..) = (model, log.window, percent) {
+                    windows.insert(model, size);
+                }
+            }
         }
         controls::merged(provider, log, seen)
     }

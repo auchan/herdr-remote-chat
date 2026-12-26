@@ -257,6 +257,16 @@ pub fn scale(menu: &str) -> Option<(Vec<String>, usize)> {
     None
 }
 
+/// The window that makes `used` this many percent: the roundest that does, as windows are round.
+pub fn estimated_window(used: u64, percent: u64) -> Option<u64> {
+    if used == 0 || percent == 0 {
+        return None;
+    }
+    let (least, most) = (used * 200 / (2 * percent + 1), used * 200 / (2 * percent - 1));
+    let steps = [1_000_000, 500_000, 200_000, 100_000, 50_000];
+    steps.into_iter().map(|step| most / step * step).find(|size| *size > 0 && *size >= least)
+}
+
 /// "0/512.0k tokens" in what `/context` shows.
 pub fn window_size(screen: &str) -> Option<u64> {
     let number = |text: &str| -> Option<u64> {
@@ -282,9 +292,6 @@ pub enum Trouble {
     Menu,
     /// The menu has no such entry.
     Unavailable,
-    /// The agent warns of something and the person hasn't agreed: Claude Code reads the whole
-    /// conversation again for another model.
-    Unsure,
     Hc(Failure),
 }
 
@@ -294,7 +301,8 @@ impl From<Failure> for Trouble {
     }
 }
 
-/// Claude Code asks "Yes" or "No" about it, with the cursor on "Yes".
+/// Claude Code asks whether to go on when it will read the whole conversation again, with the
+/// cursor on "Yes".
 fn asks(screen: &str) -> bool {
     screen.trim_end().lines().last().is_some_and(|l| l.contains("enter to confirm"))
 }
@@ -462,23 +470,22 @@ impl Hand<'_> {
     }
 
     /// `now` is what the agent has, so that Codex, which asks for both, keeps the other one.
-    /// `sure`: the person has read the agent's warning.
-    pub async fn set(&self, what: &str, to: &str, now: &Settings, sure: bool) -> Result<(), Trouble> {
+    pub async fn set(&self, what: &str, to: &str, now: &Settings) -> Result<(), Trouble> {
         let done = match what {
-            "model" => self.set_model(to, now, sure).await,
-            "effort" => self.set_effort(to, sure).await,
+            "model" => self.set_model(to, now).await,
+            "effort" => self.set_effort(to).await,
             _ => self.set_mode(to).await,
         };
         self.leave().await;
         done
     }
 
-    async fn set_model(&self, to: &str, now: &Settings, sure: bool) -> Result<(), Trouble> {
+    async fn set_model(&self, to: &str, now: &Settings) -> Result<(), Trouble> {
         let title = self.model_title();
         self.open("/model", title).await?;
         self.go_to(title, to).await?;
         match self.provider {
-            Provider::Claude => self.for_this_session(title, sure).await,
+            Provider::Claude => self.for_this_session(title).await,
             Provider::Antigravity => self.press("enter", 1).await,
             Provider::Codex => {
                 self.press("enter", 1).await?;
@@ -487,7 +494,7 @@ impl Hand<'_> {
         }
     }
 
-    async fn for_this_session(&self, title: &str, sure: bool) -> Result<(), Trouble> {
+    async fn for_this_session(&self, title: &str) -> Result<(), Trouble> {
         self.press("s", 1).await?;
         let closed = |s: &str| (asks(s) || menu(s, title).is_none()).then(|| asks(s));
         let mut asked = self.until(Duration::from_secs(3), closed).await?;
@@ -496,11 +503,7 @@ impl Hand<'_> {
             tokio::time::sleep(BEAT * 2).await;
             asked = asks(&self.screen().await?);
         }
-        match (asked, sure) {
-            (false, _) => Ok(()),
-            (true, true) => self.press("enter", 1).await,
-            (true, false) => Err(Trouble::Unsure),
-        }
+        if asked { self.press("enter", 1).await } else { Ok(()) }
     }
 
     async fn codex_effort(&self, wanted: &str, must: bool) -> Result<(), Trouble> {
@@ -514,7 +517,7 @@ impl Hand<'_> {
         self.press("s", 1).await
     }
 
-    async fn set_effort(&self, to: &str, sure: bool) -> Result<(), Trouble> {
+    async fn set_effort(&self, to: &str) -> Result<(), Trouble> {
         if self.provider == Provider::Codex {
             self.open("/model", self.model_title()).await?;
             self.press("enter", 1).await?;
@@ -524,7 +527,7 @@ impl Hand<'_> {
         self.open("/effort", title).await?;
         self.slide_to(title, to).await?;
         if self.provider == Provider::Claude {
-            return self.for_this_session(title, sure).await;
+            return self.for_this_session(title).await;
         }
         self.press("enter", 1).await
     }
@@ -543,7 +546,6 @@ impl Hand<'_> {
             self.go_to(title, name).await?;
             self.press("enter", 1).await?;
             if to == "full" {
-                // The page has asked already.
                 let sure = "Enable full access?";
                 if self.until(Duration::from_secs(2), |s| menu(s, sure).map(drop)).await.is_ok() {
                     self.go_to(sure, "Yes, continue anyway").await?;

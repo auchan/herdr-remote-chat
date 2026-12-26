@@ -1,11 +1,11 @@
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Shield, ShieldAlert } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { compact } from "../lib/format";
 import { w } from "../lib/i18n";
 import type { Choice, Controls, Terminal } from "../lib/types";
 import { Menu, MenuItem } from "./Menu";
-import { Button, Spinner } from "./ui";
+import { Spinner } from "./ui";
 
 type Setting = "model" | "effort" | "mode";
 
@@ -57,43 +57,23 @@ const plain = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""
 function useChange({ terminal, learn }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [unsure, setUnsure] = useState<{ set: Setting; to: string } | null>(null);
-  const change = async (set: Setting, to: string, close: () => void, sure = false) => {
+  const change = async (set: Setting, to: string, close: () => void) => {
     setBusy(true);
     setError(null);
-    setUnsure(null);
     try {
-      learn(await api.control(terminal.address, set, to, sure));
+      learn(await api.control(terminal.address, set, to));
       close();
     } catch (e) {
-      if (e instanceof ApiError && e.code === "unsure") setUnsure({ set, to });
-      else setError(errorText(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
   };
-  const reset = () => {
-    setError(null);
-    setUnsure(null);
-  };
-  return { busy, error, unsure, setUnsure, change, reset };
+  return { busy, error, change, reset: () => setError(null) };
 }
 
 function Note({ children, bad }: { children: ReactNode; bad?: boolean }) {
   return <p role={bad ? "alert" : undefined} className={`px-2 py-1.5 text-xs leading-snug ${bad ? "text-bad" : "text-muted"}`}>{children}</p>;
-}
-
-function Sure({ title, text, yes, onYes, onNo }: { title?: string; text: string; yes: string; onYes: () => void; onNo: () => void }) {
-  return (
-    <div className="p-2">
-      {title && <p className="pb-1.5 text-[0.8125rem] font-semibold">{title}</p>}
-      <p className="pb-3 text-[0.8125rem] leading-snug">{text}</p>
-      <div className="flex justify-end gap-2">
-        <Button variant="quiet" className="min-h-8!" onClick={onNo}>{w.cancel}</Button>
-        <Button variant="primary" className="min-h-8!" onClick={onYes}>{yes}</Button>
-      </div>
-    </div>
-  );
 }
 
 function Option({ name, about, on, ...props }: React.ComponentProps<"button"> & { name: string; about?: string; on: boolean }) {
@@ -116,7 +96,7 @@ function Option({ name, about, on, ...props }: React.ComponentProps<"button"> & 
 
 export function ModeMenu(props: Props) {
   const { terminal, now } = props;
-  const { busy, error, unsure, setUnsure, change, reset } = useChange(props);
+  const { busy, error, change, reset } = useChange(props);
   const working = terminal.status === "working";
   if (!now.mode) return null;
   const full = now.mode === "full";
@@ -135,37 +115,29 @@ export function ModeMenu(props: Props) {
         </>
       }
     >
-      {(close) =>
-        unsure ? (
-          <Sure title={w.fullAccessTitle} text={w.fullAccessSure} yes={w.allow} onNo={reset} onYes={() => void change("mode", unsure.to, close, true)} />
-        ) : (
-          <>
-            {working && <Note>{w.whenDone}</Note>}
-            {(MODES[terminal.provider!] ?? []).map((mode) => (
-              <Option
-                key={mode}
-                name={words[mode]![0]}
-                about={words[mode]![1]}
-                on={mode === now.mode}
-                disabled={busy || working}
-                onClick={() => {
-                  if (mode === now.mode) close();
-                  else if (mode === "full") setUnsure({ set: "mode", to: mode });
-                  else void change("mode", mode, close);
-                }}
-              />
-            ))}
-            {error && <Note bad>{error}</Note>}
-          </>
-        )
-      }
+      {(close) => (
+        <>
+          {working && <Note>{w.whenDone}</Note>}
+          {(MODES[terminal.provider!] ?? []).map((mode) => (
+            <Option
+              key={mode}
+              name={words[mode]![0]}
+              about={words[mode]![1]}
+              on={mode === now.mode}
+              disabled={busy || working}
+              onClick={() => (mode === now.mode ? close() : void change("mode", mode, close))}
+            />
+          ))}
+          {error && <Note bad>{error}</Note>}
+        </>
+      )}
     </Menu>
   );
 }
 
 function Choices({ of, props, back, close }: { of: "model" | "effort"; props: Props; back: () => void; close: () => void }) {
   const { terminal, now } = props;
-  const { busy, error, unsure, change, reset } = useChange(props);
+  const { busy, error, change } = useChange(props);
   const [list, setList] = useState<Choice[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const { address } = terminal;
@@ -176,7 +148,6 @@ function Choices({ of, props, back, close }: { of: "model" | "effort"; props: Pr
       gone = true;
     };
   }, [address, of]);
-  if (unsure) return <Sure text={w.switchSure} yes={w.switchAnyway} onNo={reset} onYes={() => void change(of, unsure.to, close, true)} />;
   return (
     <>
       <button type="button" onClick={back} className="flex min-h-8 w-full items-center gap-1.5 rounded-md px-1.5 text-xs text-muted hover:bg-fill hover:text-fg touch:min-h-11">
@@ -260,25 +231,20 @@ function Ring({ percent }: { percent: number | null }) {
 
 export function ContextMenu({ terminal, now, learn }: Props) {
   const [asking, setAsking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const { used, window, percent } = now;
   if (used === null && percent === null) return null;
   const ask = async () => {
+    // Only its own /context tells, and that needs it to be free.
+    if (window !== null || asking || terminal.status === "working") return;
     setAsking(true);
-    setError(null);
-    try {
-      learn(await api.contextWindow(terminal.address));
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setAsking(false);
-    }
+    await api.contextWindow(terminal.address).then(learn, () => {});
+    setAsking(false);
   };
   return (
     <Menu
-      label={percent === null ? w.context : `${w.context}: ${w.contextUsed(percent)}`}
+      label={percent === null ? w.context : `${w.contextUsed} ${percent}%`}
       end
-      onOpen={() => setError(null)}
+      onOpen={() => void ask()}
       face={
         <>
           <Ring percent={percent} />
@@ -287,24 +253,18 @@ export function ContextMenu({ terminal, now, learn }: Props) {
       }
     >
       {() => (
-        <div className="space-y-2 p-2 text-[0.8125rem]">
-          <p className="flex justify-between gap-2">
-            <span>{w.context}</span>
-            {percent !== null && <span className="text-muted">{w.contextUsed(percent)}</span>}
-          </p>
-          {percent !== null && (
-            <div className="h-1.5 overflow-hidden rounded-full bg-fill-strong">
-              <div className={`h-full rounded-full ${percent >= 90 ? "bg-bad" : percent >= 75 ? "bg-warn" : "bg-fg"}`} style={{ width: `${percent}%` }} />
-            </div>
-          )}
-          {used !== null && <p className="text-xs text-muted tabular-nums">{w.tokens(compact(used), window ? compact(window) : null)}</p>}
-          {percent === null && (
-            <Button className="min-h-8! w-full" disabled={asking || terminal.status === "working"} onClick={() => void ask()}>
+        <div className="space-y-2 p-2 text-[0.8125rem] tabular-nums">
+          <p className="flex items-center justify-between gap-2 whitespace-nowrap">
+            <span><span className="text-muted">{w.contextUsed}</span>{percent !== null && ` ${percent}%`}</span>
+            <span className="flex items-center gap-1.5">
               {asking && <Spinner />}
-              {w.askWindow}
-            </Button>
-          )}
-          {error && <p role="alert" className="text-xs text-bad">{error}</p>}
+              {used !== null && `~${compact(used)}`}
+              {window !== null && ` / ${compact(window)}`}
+            </span>
+          </p>
+          <div className="h-1.5 overflow-hidden rounded-full bg-fill-strong">
+            <div className={`h-full rounded-full ${(percent ?? 0) >= 90 ? "bg-bad" : (percent ?? 0) >= 75 ? "bg-warn" : "bg-fg"}`} style={{ width: `${percent ?? 0}%` }} />
+          </div>
         </div>
       )}
     </Menu>
