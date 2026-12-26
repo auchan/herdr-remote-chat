@@ -25,6 +25,8 @@ const ENOUGH_MESSAGES: usize = 80;
 const MAX_MESSAGES: usize = 400;
 /// Appended data larger than this is cheaper to handle by re-reading the tail.
 const MAX_APPEND: u64 = 16 << 20;
+/// How much of a log is compared to tell whether it is still the same.
+const TAIL: usize = 512;
 
 pub const MAX_TEXT: usize = 20_000;
 pub const MAX_THINKING: usize = 6_000;
@@ -215,6 +217,9 @@ pub struct SessionReader {
     epoch: String,
     /// Everything before this offset is parsed.
     offset: u64,
+    /// The bytes just before it, and when the file was last found to still have them.
+    tail: Vec<u8>,
+    modified: Option<SystemTime>,
     truncated: bool,
     transcript: Transcript,
 }
@@ -226,6 +231,8 @@ impl SessionReader {
             path: path.to_path_buf(),
             epoch: String::new(),
             offset: 0,
+            tail: Vec::new(),
+            modified: None,
             truncated: false,
             transcript: Transcript::default(),
         };
@@ -255,11 +262,14 @@ impl SessionReader {
 
     fn reload(&mut self) -> io::Result<()> {
         let mut file = File::open(&self.path)?;
-        let size = file.metadata()?.len();
+        let meta = file.metadata()?;
+        let size = meta.len();
+        self.modified = meta.modified().ok();
         for (i, window) in TAIL_WINDOWS.iter().enumerate() {
             let start = size.saturating_sub(*window);
             self.transcript = Transcript { log: pictures::log_key(&self.path), ..Transcript::default() };
             self.offset = start;
+            self.tail.clear();
             self.truncated = start > 0;
             self.read_from(&mut file, size, start > 0)?;
             let enough = self.transcript.messages.len() >= ENOUGH_MESSAGES;
@@ -273,15 +283,28 @@ impl SessionReader {
 
     /// Parse whatever was appended since the last call.
     pub fn poll(&mut self) -> io::Result<()> {
-        let size = fs::metadata(&self.path)?.len();
-        if size == self.offset {
+        let meta = fs::metadata(&self.path)?;
+        let (size, modified) = (meta.len(), meta.modified().ok());
+        if size == self.offset && modified == self.modified {
             return Ok(());
         }
         if size < self.offset || size - self.offset > MAX_APPEND {
             return self.reload();
         }
         let mut file = File::open(&self.path)?;
+        if !self.still_has_tail(&mut file)? {
+            return self.reload();
+        }
+        self.modified = modified;
         self.read_from(&mut file, size, false)
+    }
+
+    /// Written anew, a log can be as long as before or longer. Its last record then differs, if only in its time.
+    fn still_has_tail(&self, file: &mut File) -> io::Result<bool> {
+        file.seek(SeekFrom::Start(self.offset - self.tail.len() as u64))?;
+        let mut now = Vec::with_capacity(self.tail.len());
+        file.take(self.tail.len() as u64).read_to_end(&mut now)?;
+        Ok(now == self.tail)
     }
 
     fn read_from(&mut self, file: &mut File, size: u64, skip_partial_line: bool) -> io::Result<()> {
@@ -306,6 +329,8 @@ impl SessionReader {
             pos = newline.map_or(buf.len(), |i| i + 1);
         }
         self.offset += pos as u64;
+        self.tail.extend_from_slice(&buf[pos.saturating_sub(TAIL)..pos]);
+        self.tail.drain(..self.tail.len().saturating_sub(TAIL));
         Ok(())
     }
 

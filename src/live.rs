@@ -338,9 +338,18 @@ async fn follow(
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Pasted {
+    Taken,
+    /// The agent's screen never told of one of the pictures.
+    Unconfirmed,
+    /// This herdr-core can't.
+    Unsupported,
+}
+
 /// Pastes pictures by their paths, then text, and leaves it all unsent. Agents take a path for the
-/// picture only when it is pasted alone. False if this herdr-core can't.
-pub async fn paste(address: &str, pictures: &[String], text: &str) -> Result<bool, String> {
+/// picture only when it is pasted alone.
+pub async fn paste(address: &str, pictures: &[String], text: &str) -> Result<Pasted, String> {
     /// For the program to take in one paste before what comes next.
     const PAUSE: Duration = Duration::from_millis(300);
     /// Reading a large picture takes an agent seconds. What comes before it's done goes ahead of it.
@@ -354,17 +363,22 @@ pub async fn paste(address: &str, pictures: &[String], text: &str) -> Result<boo
     core.attach(TYPE, size, address).await?;
     let typing = core.answer().await?;
     let Some(channel) = typing["channel"].as_u64().filter(|_| typing["automatic_input"] == true) else {
-        return Ok(false);
+        return Ok(Pasted::Unsupported);
     };
     let screen = async || hc::read_screen(address, 0).await.map(|s| attached(&s)).map_err(|e| e.message);
     let pasted = |text: &str| format!("\x1b[200~{text}\x1b[201~").into_bytes();
+    let mut all = Pasted::Taken;
     for picture in pictures {
         let before = screen().await?;
         core.send(channel as u32, AUTOMATIC, &pasted(picture)).await?;
         let start = tokio::time::Instant::now();
-        while start.elapsed() < LONGEST {
+        loop {
             tokio::time::sleep(Duration::from_millis(100)).await;
             if screen().await? != before {
+                break;
+            }
+            if start.elapsed() > LONGEST {
+                all = Pasted::Unconfirmed;
                 break;
             }
         }
@@ -374,12 +388,14 @@ pub async fn paste(address: &str, pictures: &[String], text: &str) -> Result<boo
         core.send(channel as u32, AUTOMATIC, &pasted(text)).await?;
         tokio::time::sleep(PAUSE).await;
     }
-    Ok(true)
+    Ok(all)
 }
 
 /// What an agent's screen says about pictures, which changes once it has taken one in.
 pub fn attached(screen: &str) -> Vec<String> {
-    let pairs = screen.lines().flat_map(|l| l.split_whitespace().zip(l.split_whitespace().skip(1)));
+    // Across lines too, for a narrow terminal wraps between the two.
+    let words: Vec<&str> = screen.split_whitespace().filter(|w| !matches!(*w, "│" | "┃" | "|")).collect();
+    let pairs = words.windows(2).map(|pair| (pair[0], pair[1]));
     // Claude Code and Codex: "[Image #1]"; Antigravity: "1 media attached".
     pairs.filter(|(a, b)| a.ends_with("[Image") || *b == "media").map(|(a, b)| format!("{a} {b}")).collect()
 }

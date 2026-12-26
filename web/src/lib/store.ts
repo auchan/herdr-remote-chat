@@ -21,6 +21,8 @@ export interface Outgoing {
   pictures: SentPicture[];
   state: "sending" | "sent" | "failed";
   error?: string;
+  /** It got as far as the agent's input, and waits there. */
+  unsent?: boolean;
   /** Newest message when it was sent; its own log record comes later. */
   after: number;
 }
@@ -437,7 +439,9 @@ export async function sendText(address: string, text: string, pictures: SentPict
     // Normally the log record replaces it. Commands leave none, and other machines have no log here.
     setTimeout(() => dismiss(address, key), hasLog(state.chats[address]) ? 60_000 : 4_000);
   } catch (error) {
-    change({ state: "failed", error: error instanceof Error ? error.message : String(error) });
+    // It is in the agent's own input then, so sending it again would double it.
+    const unsent = error instanceof ApiError && error.code === "picture";
+    change({ state: "failed", unsent, error: error instanceof Error ? error.message : String(error) });
   }
 }
 
@@ -448,7 +452,7 @@ export function dismiss(address: string, key: number) {
 export async function loadEarlier(address: string) {
   const { epoch, messages } = state.chats[address] ?? EMPTY_CHAT;
   if (!messages.length) return;
-  const page = await api.history(address, messages[0]!.id);
+  const page = await api.history(address, messages[0]!.id, epoch);
   updateChat(address, (c) =>
     c.epoch === epoch && c.messages[0]?.id === messages[0]!.id
       ? { messages: [...page.messages, ...c.messages], more: page.more }

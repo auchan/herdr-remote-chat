@@ -7,12 +7,16 @@ export interface PromptOption {
 export interface Prompt {
   question: string;
   options: PromptOption[];
-  /** Screen lines that must still be there, cursor included, for the keys to mean the same. */
+  /** The lines from the question to the last option, cursor included: only while they show do the keys answer this. */
   expect: string[];
 }
 
 const OPTION = /^[\s│┃|]*([❯›▶➤>])?\s*(\d{1,2})[.)]\s+(.*?)[\s│┃|]*$/;
-const RULE = /^[\s│┃|]*[─━═╌╭╮╰╯┌┐└┘-]{4,}/;
+const RULE = /^[\s│┃|]*[─━═╭╮╰╯┌┐└┘-]{4,}/;
+/** Claude Code sets the command or the change apart with these, within the question. */
+const DASHES = /^\s*[╌┄┈╍┅┉]{4,}\s*$/;
+/** Lines of a question that has a rule above it, and of one that hasn't. */
+const [MOST, FEW] = [60, 14];
 
 /**
  * Finds the numbered menu an agent is waiting on. Requires the selection cursor: without it,
@@ -36,18 +40,20 @@ export function findPrompt(screen: string): Prompt | null {
   const cursor = found.findIndex((o) => o.cursor);
   if (found.length < 2 || found[0]!.number !== 1 || cursor < 0) return null;
 
-  const question: string[] = [];
-  for (let i = found[0]!.line - 1; i >= 0 && question.length < 14; i--) {
-    if (RULE.test(lines[i]!)) break;
-    question.unshift(lines[i]!.replace(/^\s*[│┃|]/, "").replace(/[│┃|]\s*$/, "").trimEnd());
-  }
+  const top = found[0]!.line;
+  // Between solid rules it is all the question's. Without one, what is above may be anything.
+  const rule = lines.slice(0, top).findLastIndex((line) => RULE.test(line));
+  const first = rule >= 0 && top - rule <= MOST ? rule + 1 : Math.max(0, top - FEW);
+  const question = lines.slice(first, top)
+    .filter((line) => !DASHES.test(line))
+    .map((line) => line.replace(/^\s*[│┃|]/, "").replace(/[│┃|]\s*$/, "").trimEnd());
   return {
     question: dedent(question).join("\n").trim(),
     options: found.map((option, i) => ({
       label: option.label,
       keys: [...Array<string>(Math.abs(i - cursor)).fill(i > cursor ? "down" : "up"), "enter"],
     })),
-    expect: found.map((o) => lines[o.line]!),
+    expect: lines.slice(first, found.at(-1)!.line + 1).filter((line) => line.trim()),
   };
 }
 

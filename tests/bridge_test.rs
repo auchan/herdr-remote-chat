@@ -11,9 +11,9 @@ use herdr_remote_chat::hc::{
 use herdr_remote_chat::launch::{agent_argv, command_of, found_in};
 use herdr_remote_chat::live::{Sizing, attached, styled_lines};
 use herdr_remote_chat::pictures::Sent;
-use herdr_remote_chat::server::{router, same_origin, shows_all};
+use herdr_remote_chat::server::{router, same_origin, shows};
 use herdr_remote_chat::spaces::{Documents, Node, branch_of, spaces_of};
-use herdr_remote_chat::sync::{Position, View, wait_for_update};
+use herdr_remote_chat::sync::{Position, View, earlier_messages, wait_for_update};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
@@ -124,6 +124,7 @@ fn agents_show_when_they_have_a_picture() {
     let one = "\u{276f} [Image #1]\n Opus | 5h 1% (4h38m)";
     assert_eq!(attached(one), attached("\u{276f} [Image #1]\n Opus | 5h 2% (4h37m)"));
     assert_ne!(attached(one), attached("\u{276f} [Image #1] [Image #2]"));
+    assert_ne!(attached(one), attached("\u{276f} [Image #1] [Image\n #2]"), "wrapped");
     assert_ne!(attached("> 1 media attached (file)"), attached("> 2 media attached (file)"));
     assert!(attached("no pictures here").is_empty());
 }
@@ -186,8 +187,11 @@ fn small_validators() {
     assert!(valid_public_url("https://a.example.com"));
     assert!(!valid_public_url("http://a.example.com") && !valid_public_url("https://a.example.com/x?y"));
     let screen = "  Do you want to proceed?\n ❯ 1. Yes\n   2. No";
-    assert!(shows_all(screen, &["Do you  want to proceed?".into(), "2. No".into()]));
-    assert!(!shows_all(screen, &["3. Maybe".into()]));
+    let asked = |lines: &[&str]| shows(screen, &lines.iter().map(|l| l.to_string()).collect::<Vec<_>>());
+    assert!(asked(&["Do you  want to proceed?", "", "❯ 1. Yes", "2. No"]));
+    assert!(!asked(&["Delete it all?", "❯ 1. Yes", "2. No"]), "the same options for something else");
+    assert!(!asked(&["Do you want to proceed?", "2. No"]), "something came in between");
+    assert!(!asked(&["3. Maybe"]) && !asked(&[]));
 
     let pairing = Pairing::default();
     let (old, code) = (pairing.issue(), pairing.issue());
@@ -284,6 +288,11 @@ async fn sync_sends_only_what_changed() {
     let chat = first.chats.into_iter().next().unwrap();
     assert!(chat.reset);
     assert_eq!(chat.messages.len(), 1);
+    let terminal = app.terminal("t1").unwrap();
+    let earlier = |epoch| earlier_messages(&app, &terminal, u64::MAX, epoch);
+    assert_eq!((earlier(Some(&chat.epoch)).0.len(), earlier(None).0.len()), (1, 1));
+    let (messages, more) = earlier(Some("another chat"));
+    assert!(messages.is_empty() && more);
 
     at.agents = first.agents.unwrap().rev;
     at.access = first.access.unwrap().rev;

@@ -189,6 +189,34 @@ fn reader_widens_its_window_past_huge_records() {
 }
 
 #[test]
+fn a_log_written_anew_is_read_anew() {
+    let user = |text: &str| json!({"type":"user","message":{"content":text}});
+    let (_dir, path) = log(&[user("one"), user("two")]);
+    let mut reader = SessionReader::open(Provider::Claude, &path).unwrap();
+    let last = |r: &SessionReader| r.transcript().messages().last().unwrap().text.clone();
+    let old = fs::read_to_string(&path).unwrap();
+    let write = |text: &str, later: u64| {
+        fs::write(&path, text).unwrap();
+        let at = std::time::SystemTime::now() + std::time::Duration::from_secs(later);
+        OpenOptions::new().write(true).open(&path).unwrap().set_modified(at).unwrap();
+    };
+
+    let epoch = reader.epoch().to_string();
+    write(&old, 5); // only touched
+    reader.poll().unwrap();
+    assert_eq!(reader.epoch(), epoch);
+    write(&old.replace("two", "new"), 10); // as long as before
+    reader.poll().unwrap();
+    assert_eq!(last(&reader), "new");
+    assert_ne!(reader.epoch(), epoch);
+    let epoch = reader.epoch().to_string();
+    write(&format!("{}{}\n", old.replace("two", "six"), user("ten")), 15); // and longer
+    reader.poll().unwrap();
+    assert_eq!((reader.transcript().messages().len(), last(&reader)), (3, "ten".into()));
+    assert_ne!(reader.epoch(), epoch);
+}
+
+#[test]
 fn messages_have_stable_ids_and_roles() {
     let (_dir, path) = log(&[json!({"type":"user","message":{"content":"a"}}), claude_tool("t", "Bash", json!({}))]);
     let ids = || -> Vec<(u64, Role)> {

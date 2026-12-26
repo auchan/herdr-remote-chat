@@ -3,7 +3,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { clock } from "../lib/format";
 import { w } from "../lib/i18n";
 import { useLanguage } from "../lib/look";
-import { type Chat, dismiss, loadEarlier, type Outgoing, sendText } from "../lib/store";
+import { type Chat, dismiss, loadEarlier, type Outgoing, sendText, setTerminalView } from "../lib/store";
 import { toTurns, type Turn } from "../lib/turns";
 import type { Terminal } from "../lib/types";
 import { Markdown } from "./Markdown";
@@ -71,10 +71,11 @@ function OutgoingView({ address, message }: { address: string; message: Outgoing
             className="min-h-9 font-medium underline underline-offset-2"
             onClick={() => {
               dismiss(address, message.key);
-              void sendText(address, message.text, message.pictures);
+              if (message.unsent) setTerminalView(address, true);
+              else void sendText(address, message.text, message.pictures);
             }}
           >
-            {w.retry}
+            {message.unsent ? w.showTerminal : w.retry}
           </button>
           <button type="button" className="min-h-9 text-muted" onClick={() => dismiss(address, message.key)}>{w.remove}</button>
         </div>

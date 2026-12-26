@@ -6,8 +6,8 @@ use crate::access;
 use crate::app::App;
 use crate::hc::{self, Terminal};
 use crate::live;
-use crate::parsers::{ChatMessage, Provider};
-use crate::sessions::MatchKind;
+use crate::parsers::{ChatMessage, Provider, SessionReader};
+use crate::sessions::{MatchKind, SessionMatch};
 use crate::spaces::Space;
 use serde::{Deserialize, Serialize};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -204,8 +204,7 @@ async fn chat_since(app: &Arc<App>, terminal: &Terminal, at: &View) -> (Option<C
         };
         let reader = reader.lock().unwrap();
         let transcript = reader.transcript();
-        // The kind of match is part of the identity, so that a change of it is announced.
-        let current = format!("{}/{}", reader.epoch(), session.kind as u8);
+        let current = epoch_of(&reader, &session);
         let reset = current != epoch;
         if !reset && transcript.rev() == rev {
             return (None, true);
@@ -232,12 +231,21 @@ async fn chat_since(app: &Arc<App>, terminal: &Terminal, at: &View) -> (Option<C
     .unwrap_or((None, false))
 }
 
-/// Up to a page of messages before `before`, and whether there are more.
-pub fn earlier_messages(app: &App, terminal: &Terminal, before: u64) -> (Vec<ChatMessage>, bool) {
-    let Some(reader) = app.session_of(terminal).and_then(|s| app.reader(&s).ok()) else {
+/// Changes with the session shown for a terminal. So does the kind of match, for a change of it to be announced.
+fn epoch_of(reader: &SessionReader, session: &SessionMatch) -> String {
+    format!("{}/{}", reader.epoch(), session.kind as u8)
+}
+
+/// Up to a page of messages before `before`, and whether there are more. Nothing yet if the
+/// terminal has another chat than `epoch` by now, which the page is about to hear.
+pub fn earlier_messages(app: &App, terminal: &Terminal, before: u64, epoch: Option<&str>) -> (Vec<ChatMessage>, bool) {
+    let Some((session, reader)) = app.session_of(terminal).and_then(|s| app.reader(&s).ok().map(|r| (s, r))) else {
         return (Vec::new(), false);
     };
     let reader = reader.lock().unwrap();
+    if epoch.is_some_and(|epoch| epoch != epoch_of(&reader, &session)) {
+        return (Vec::new(), true);
+    }
     let all = reader.transcript().messages();
     let end = all.partition_point(|m| m.id < before);
     let start = end.saturating_sub(PAGE);

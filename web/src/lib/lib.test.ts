@@ -69,7 +69,23 @@ test("reads a permission menu", () => {
   const prompt = findPrompt(screen)!;
   expect(prompt.options.map((o) => o.keys)).toEqual([["up", "enter"], ["enter"], ["down", "enter"]]);
   expect(prompt.question).toBe("Bash command\n\n  rm -rf build\n\nDo you want to proceed?");
-  expect(prompt.expect).toHaveLength(3);
+  // All of what one answers, so that the next question with the same options isn't answered instead.
+  expect(prompt.expect.map((line) => line.trim())).toEqual([
+    "Bash command", "rm -rf build", "Do you want to proceed?", "1. Yes", "❯ 2. Yes, and don't ask again for", "rm commands", "3. No, tell Claude what to do",
+  ]);
+});
+
+test("the command between dashed lines belongs to the question", () => {
+  const dashes = "╌".repeat(30);
+  const ask = (command: string) => ["● Bash(earlier)", "─".repeat(30), " Bash command", " Make a repository", dashes, ` │ ${command}`, dashes, " Do you want to proceed?", " ❯ 1. Yes", "   2. No"].join("\n");
+  const prompt = findPrompt(ask("git init demo"))!;
+  expect(prompt.question).toBe("Bash command\nMake a repository\ngit init demo\nDo you want to proceed?");
+  expect(prompt.expect).not.toEqual(findPrompt(ask("rm -rf demo"))!.expect);
+});
+
+test("without a rule only the lines next to the options are the question", () => {
+  const screen = [...Array.from({ length: 30 }, (_, i) => `line ${i}`), "Run it?", "› 1. Yes", "  2. No"].join("\n");
+  expect(findPrompt(screen)!.question.split("\n")).toHaveLength(14);
 });
 
 test("a menu inside a box", () => {

@@ -3,6 +3,7 @@ use crate::auth::{self, PAIRING_TTL, constant_time_eq};
 use crate::config::{AccessMode, Config, valid_public_url};
 use crate::controls::{self, Choice, Hand, Settings, Trouble};
 use crate::hc::{self, Terminal, is_valid_address};
+use crate::live::Pasted;
 use crate::parsers::Provider;
 use crate::process::Failure;
 use crate::sessions::{self, SessionBinding};
@@ -174,11 +175,14 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 struct HistoryQuery {
     address: String,
     before: u64,
+    /// Of the chat that the page has. Pages from before this was asked for don't say.
+    epoch: Option<String>,
 }
 
 async fn history(State(app): Shared, Query(q): Query<HistoryQuery>) -> Reply {
     let terminal = terminal(&app, &q.address)?;
-    let (messages, more) = blocking(move || sync::earlier_messages(&app, &terminal, q.before)).await?;
+    let (messages, more) =
+        blocking(move || sync::earlier_messages(&app, &terminal, q.before, q.epoch.as_deref())).await?;
     Ok(Json(json!({ "messages": messages, "more": more })))
 }
 
@@ -320,7 +324,7 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
     /// Windows limits a command line to 32767 UTF-16 units.
     const MAX_UNITS: usize = 30_000;
 
-    let terminal = terminal(&app, &body.address)?;
+    terminal(&app, &body.address)?;
     let mut text = body.text.trim().to_string();
     if body.pictures.len() > 20 || body.pictures.iter().any(|p| p.is_empty() || p.contains(char::is_control)) {
         return Err(ApiError::bad_request("bad_picture", "These pictures cannot be sent"));
@@ -331,11 +335,14 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
     if text.encode_utf16().count() > MAX_UNITS || text.contains('\0') {
         return Err(ApiError::bad_request("too_long", "The text is too long"));
     }
+    // To the end, so that nothing from another device gets in between.
+    let _hands = app.hand(&body.address).await;
+    let terminal = terminal(&app, &body.address)?;
     // A menu left open takes the message for its keys. While a person is asked something, `hc` refuses.
-    if let Some(provider) = terminal.provider.as_deref().and_then(Provider::parse)
+    let provider = terminal.provider.as_deref().and_then(Provider::parse);
+    if let Some(provider) = provider
         && !["working", "blocked"].contains(&terminal.status.as_str())
     {
-        let _hands = app.hand(&body.address).await;
         Hand { provider, address: &body.address }.leave().await;
     }
     if !body.pictures.is_empty() {
@@ -344,10 +351,19 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
         }
         // An escape code could end the paste early.
         let typed = text.replace('\x1b', "");
-        if live::paste(&body.address, &body.pictures, &typed).await.map_err(Failure::from)? {
-            // Codex ignores the Enter of `hc send` when there are pictures.
-            hc::send_keys(&body.address, &["enter".to_string()]).await?;
-            return Ok(Json(json!({ "ok": true })));
+        match live::paste(&body.address, &body.pictures, &typed).await.map_err(Failure::from)? {
+            Pasted::Unconfirmed if provider.is_some() => {
+                let message =
+                    "The agent did not show the picture. The message waits unsent in its terminal: check it there.";
+                return Err(ApiError::new(StatusCode::BAD_GATEWAY, "picture", message));
+            }
+            // Other programs have no words for pictures that we know.
+            Pasted::Taken | Pasted::Unconfirmed => {
+                // Codex ignores the Enter of `hc send` when there are pictures.
+                hc::send_keys(&body.address, &["enter".to_string()]).await?;
+                return Ok(Json(json!({ "ok": true })));
+            }
+            Pasted::Unsupported => {}
         }
         text = [&[text], &body.pictures[..]].concat().join("\n").trim().to_string();
     }
@@ -359,14 +375,15 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
 struct Keys {
     address: String,
     keys: Vec<String>,
-    /// Lines the user was looking at when answering a prompt. If they are no longer on the
-    /// screen, the keys would answer something else.
+    /// The question and options the user was looking at when answering a prompt. If they are no
+    /// longer on the screen like that, the keys would answer something else.
     #[serde(default)]
     expect: Vec<String>,
 }
 
 async fn keys(State(app): Shared, Json(body): Json<Keys>) -> Reply {
     terminal(&app, &body.address)?;
+    let _hands = app.hand(&body.address).await;
     let valid = |key: &String| {
         !key.starts_with('-') && (1..=16).contains(&key.len()) && key.chars().all(|c| c.is_ascii_graphic())
     };
@@ -375,7 +392,7 @@ async fn keys(State(app): Shared, Json(body): Json<Keys>) -> Reply {
     }
     if !body.expect.is_empty() {
         let screen = hc::read_screen(&body.address, 0).await?;
-        if !shows_all(&screen, &body.expect) {
+        if !shows(&screen, &body.expect) {
             return Err(ApiError::new(StatusCode::CONFLICT, "stale", "The terminal has changed. Check it again."));
         }
     }
@@ -383,10 +400,12 @@ async fn keys(State(app): Shared, Json(body): Json<Keys>) -> Reply {
     Ok(Json(json!({ "ok": true })))
 }
 
-pub fn shows_all(screen: &str, expected: &[String]) -> bool {
+/// Whether these lines are on the screen, one right after the other but for empty ones.
+pub fn shows(screen: &str, expected: &[String]) -> bool {
     let words = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
-    let lines: Vec<String> = screen.lines().map(words).collect();
-    expected.iter().all(|e| lines.iter().any(|line| *line == words(e)))
+    let lines: Vec<String> = screen.lines().map(words).filter(|line| !line.is_empty()).collect();
+    let expected: Vec<String> = expected.iter().map(|e| words(e)).filter(|line| !line.is_empty()).collect();
+    !expected.is_empty() && lines.windows(expected.len()).any(|part| part == expected)
 }
 
 async fn interrupt(State(app): Shared, Json(body): Json<Target>) -> Reply {
