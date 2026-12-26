@@ -1,0 +1,82 @@
+import { Check, Copy } from "lucide-react";
+import { memo, type ReactNode, useEffect, useState } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+
+function textOf(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  return "";
+}
+
+export function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      aria-label={copied ? "已复制" : "复制"}
+      className="grid size-8 place-items-center rounded-md text-faint hover:bg-fill-strong hover:text-fg touch:size-10"
+      onClick={async () => {
+        await navigator.clipboard.writeText(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      }}
+    >
+      {copied ? <Check size={15} /> : <Copy size={15} />}
+    </button>
+  );
+}
+
+function CodeBlock({ code, language }: { code: string; language: string }) {
+  const [html, setHtml] = useState<string | null>(null);
+  useEffect(() => {
+    if (!language || code.length > 40_000) return;
+    let current = true;
+    void import("highlight.js/lib/common").then(({ default: hljs }) => {
+      // Its output is escaped; only its own <span>s are markup.
+      if (current && hljs.getLanguage(language)) setHtml(hljs.highlight(code, { language }).value);
+    });
+    return () => {
+      current = false;
+    };
+  }, [code, language]);
+  return (
+    <div className="overflow-hidden rounded-xl border border-line bg-side">
+      <div className="flex items-center justify-between pr-1 pl-4 text-xs text-faint">
+        {language || "文本"}
+        <CopyButton text={code} />
+      </div>
+      <pre className="overflow-x-auto px-4 pb-3.5 font-mono text-[13px] leading-[1.6]">
+        {html === null ? <code>{code}</code> : <code dangerouslySetInnerHTML={{ __html: html }} />}
+      </pre>
+    </div>
+  );
+}
+
+const components: Components = {
+  // The code element inside draws the whole block.
+  pre: ({ children }) => <>{children}</>,
+  code({ className, children }) {
+    const text = textOf(children);
+    const language = /language-([\w+#-]+)/.exec(className ?? "")?.[1];
+    if (!language && !text.includes("\n")) return <code>{text}</code>;
+    return <CodeBlock code={text.replace(/\n$/, "")} language={language ?? ""} />;
+  },
+  a({ href, children }) {
+    // Links to local files cannot be opened from here; their text still names the file.
+    if (!href || !/^(https?|mailto):/.test(href)) return <code>{children}</code>;
+    return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
+  },
+  table: ({ children }) => <div className="table"><table>{children}</table></div>,
+  img: ({ alt }) => <span className="text-faint">[图片{alt ? `：${alt}` : ""}]</span>,
+};
+
+const plugins = [remarkGfm];
+
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  return (
+    <div className="prose">
+      <ReactMarkdown remarkPlugins={plugins} components={components}>{text}</ReactMarkdown>
+    </div>
+  );
+});

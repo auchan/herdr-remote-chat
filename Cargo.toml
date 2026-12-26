@@ -1,0 +1,29 @@
+[package]
+name = "herdr-remote-chat"
+version = "0.2.0"
+edition = "2024"
+description = "Self-hosted single-binary mobile PWA structured chat & remote bridge for herdr-core (Claude Code, Codex, Antigravity)"
+license = "MIT"
+
+[dependencies]
+axum = "0.8"
+dirs = "6"
+rand = "0.9"
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "sync", "time", "signal", "net", "io-util"] }
+tower-http = { version = "0.6", features = ["compression-gzip"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_RestartManager", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 1

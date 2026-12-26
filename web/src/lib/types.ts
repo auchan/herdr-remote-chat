@@ -1,0 +1,81 @@
+export type Provider = "claude-code" | "codex" | "antigravity";
+export type Status = "blocked" | "error" | "done" | "working" | "idle" | "shell";
+
+export interface Terminal {
+  address: string;
+  remote: boolean;
+  provider: string | null;
+  status: Status;
+  statusKind?: string;
+  statusMsg?: string;
+  statusMs?: number;
+  title: string;
+  cwd: string;
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  kind: "command" | "read" | "edit" | "search" | "web" | "agent" | "plan" | "other";
+  target?: string;
+  input?: string;
+  diff?: string;
+  output?: string;
+  isError: boolean;
+}
+
+export interface Message {
+  id: number;
+  role: "user" | "assistant";
+  text?: string;
+  thinking?: string;
+  tools?: ToolCall[];
+  images?: number;
+  model?: string;
+  timestamp?: string;
+}
+
+export type AccessMode = "off" | "quick" | "named" | "tailscale";
+
+export interface AccessStatus {
+  phase: "stopped" | "starting" | "online" | "failed";
+  mode: AccessMode;
+  url: string | null;
+  error: string | null;
+  actionUrl: string | null;
+}
+
+export interface AccessSettings {
+  mode: AccessMode;
+  autoStart: boolean;
+  tunnelUrl: string;
+  hasTunnelToken: boolean;
+  /** Whether these are on disk, rather than only in effect until the bridge stops. */
+  saved: boolean;
+}
+
+export interface ChatUpdate {
+  address: string;
+  epoch: string;
+  rev: number;
+  reset: boolean;
+  match: "manual" | "exact" | "directory" | null;
+  provider: Provider | null;
+  more: boolean;
+  messages: Message[];
+}
+
+export interface SyncUpdate {
+  agents?: { rev: number; terminals: Terminal[]; error: string | null };
+  access?: AccessStatus & { rev: number };
+  chat?: ChatUpdate;
+  screen?: { address: string; hash: string; text: string };
+}
+
+export interface SessionSummary {
+  provider: Provider;
+  id: string;
+  filePath: string;
+  mtimeMs: number;
+  title?: string;
+}

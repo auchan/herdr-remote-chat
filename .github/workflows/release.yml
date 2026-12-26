@@ -1,0 +1,86 @@
+# Builds and tests the program on every system. Pushing a tag such as v0.2.0 also drafts a
+# release with the files the desktop panel downloads (mods/remote-chat/service.js); publish the
+# draft by hand.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc, exe: .exe, flags: -C target-feature=+crt-static }
+          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
+          - { name: macos-x64, os: macos-latest, target: x86_64-apple-darwin }
+          - { name: linux-x64, os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTFLAGS: ${{ matrix.flags }}
+      FILE: herdr-remote-chat-${{ matrix.name }}${{ matrix.exe }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Build the web page
+        working-directory: web
+        run: npm ci && npm test && npm run build
+      - name: Test
+        # An Intel Mac program can't be relied on to run on the Apple silicon runner.
+        if: matrix.name != 'macos-x64'
+        run: cargo test --locked --target ${{ matrix.target }}
+      - name: Build
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }}
+          cp "target/${{ matrix.target }}/release/herdr-remote-chat${{ matrix.exe }}" "$FILE"
+      - name: Check that it runs
+        if: matrix.name != 'macos-x64'
+        run: ./"$FILE" --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ env.FILE }}
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the versions agree
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -qx "version = \"$version\"" Cargo.toml
+          grep -qx "export const VERSION = \"$version\";" mods/remote-chat/release.js
+          grep -qx "export const REPO = \"$GITHUB_REPOSITORY\";" mods/remote-chat/release.js
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd files
+          sha256sum herdr-remote-chat-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes ./*

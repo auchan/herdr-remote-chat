@@ -1,0 +1,18 @@
+{
+  "place": "none",
+  "title": "Remote Chat",
+  "overlay": {
+    "kind": "dialog",
+    "width": 760
+  },
+  "palette": [
+    {
+      "title": "Remote Chat",
+      "command": "mod.open",
+      "args": {
+        "name": "remote-chat"
+      },
+      "words": "mobile phone remote bridge tunnel chat"
+    }
+  ]
+}

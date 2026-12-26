@@ -1,0 +1,57 @@
+import type { AccessSettings, AccessStatus, Message, SessionSummary, SyncUpdate } from "./types";
+
+/** `unauthorized`: log in to the bridge. `gateway`: the login in front of it (Cloudflare Access) expired. */
+export class ApiError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      signal,
+      // Access answers expired sessions with a redirect to its login page on another origin.
+      redirect: "manual",
+      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new ApiError("offline", "连接不上电脑");
+  }
+  if (response.type === "opaqueredirect") throw new ApiError("gateway", "登录已过期");
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new ApiError(data?.code ?? "http", data?.error ?? `请求失败（${response.status}）`);
+  if (data === null) throw new ApiError("http", "收到了无法识别的响应");
+  return data as T;
+}
+
+const get = <T>(path: string, params: Record<string, string> = {}, signal?: AbortSignal) =>
+  request<T>("GET", `${path}?${new URLSearchParams(params)}`, undefined, signal);
+const post = <T = unknown>(path: string, body: unknown = {}) => request<T>("POST", path, body);
+
+export const api = {
+  sync: (params: Record<string, string>, signal: AbortSignal) => get<SyncUpdate>("/api/sync", params, signal),
+  login: (credentials: { code: string } | { token: string }) => post("/api/auth", credentials),
+  logout: () => post("/api/logout"),
+  history: (address: string, before: number) =>
+    get<{ messages: Message[]; more: boolean }>("/api/history", { address, before: String(before) }),
+  sessions: (address: string) =>
+    get<{ sessions: SessionSummary[]; current: string | null }>("/api/sessions", { address }),
+  bind: (address: string, filePath: string | null) => post("/api/bind", { address, filePath }),
+  send: (address: string, text: string) => post("/api/send", { address, text }),
+  keys: (address: string, keys: string[], expect: string[] = []) => post("/api/keys", { address, keys, expect }),
+  interrupt: (address: string) => post("/api/interrupt", { address }),
+  accessSettings: () => get<AccessSettings>("/api/access"),
+  saveAccess: (settings: Omit<AccessSettings, "hasTunnelToken" | "saved"> & { tunnelToken?: string }) =>
+    request<AccessSettings>("PUT", "/api/access", settings),
+  startAccess: () => post<AccessStatus>("/api/access/start"),
+  stopAccess: () => post<AccessStatus>("/api/access/stop"),
+  pair: () => post<{ code: string; expiresIn: number; url: string | null }>("/api/pair"),
+};

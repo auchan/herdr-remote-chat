@@ -1,0 +1,268 @@
+//! Finds the session log behind a terminal.
+
+use crate::open_files;
+use crate::parsers::{Provider, antigravity, claude, mtime_ms, read_first_record, str_at};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MatchKind {
+    /// Chosen by the user.
+    Manual,
+    /// The agent process itself identifies this session.
+    Exact,
+    /// Newest session of the same directory: plausible, and labelled as a guess in the UI.
+    Directory,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionMatch {
+    pub provider: Provider,
+    pub path: PathBuf,
+    pub kind: MatchKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionBinding {
+    pub provider: Provider,
+    pub file_path: PathBuf,
+}
+
+pub struct TerminalFacts<'a> {
+    pub provider: Provider,
+    pub pid: Option<u32>,
+    pub cwd: &'a str,
+    pub title: &'a str,
+}
+
+/// Never falls back to "the newest session anywhere": showing one agent's conversation while
+/// sending to another is worse than showing none.
+pub fn find_session(home: &Path, facts: &TerminalFacts) -> Option<SessionMatch> {
+    let found = |path, kind| Some(SessionMatch { provider: facts.provider, path, kind });
+    match facts.provider {
+        Provider::Claude => {
+            if let Some(id) = facts.pid.and_then(|pid| claude_session_id(home, pid)) {
+                // A session that has not written its log yet has no file; that is not a miss.
+                return found(claude_log(home, &id)?, MatchKind::Exact);
+            }
+            let dir = home.join(".claude/projects").join(encode_claude_project_dir(facts.cwd));
+            found(newest(jsonl_in(&dir))?, MatchKind::Directory)
+        }
+        Provider::Codex => {
+            let logs = codex_logs(home);
+            let recent = &logs[..logs.len().min(40)];
+            if let Some(path) = facts.pid.and_then(|pid| open_files::held_by(pid, recent)) {
+                return found(path, MatchKind::Exact);
+            }
+            let in_cwd =
+                |path: &&PathBuf| codex_cwd(path).is_some_and(|cwd| normalize_path(&cwd) == normalize_path(facts.cwd));
+            // The daemon owns the file rather than the terminal's process, but Codex puts the
+            // thread name in the terminal title.
+            let named = codex_ids_titled(home, facts.title);
+            if let Some(path) = logs.iter().filter(|p| named.iter().any(|id| file_name(p).contains(id))).find(in_cwd) {
+                return found(path.clone(), MatchKind::Exact);
+            }
+            found(recent.iter().find(in_cwd)?.clone(), MatchKind::Directory)
+        }
+        Provider::Antigravity => {
+            let locks: Vec<PathBuf> = files_in(&home.join(".gemini/antigravity-cli/presence"), "lock");
+            let lock = open_files::held_by(facts.pid?, &locks)?;
+            let log = antigravity_log(home, lock.file_stem()?.to_str()?);
+            log.is_file().then_some(())?;
+            found(log, MatchKind::Exact)
+        }
+    }
+}
+
+fn claude_session_id(home: &Path, pid: u32) -> Option<String> {
+    let raw = fs::read(home.join(format!(".claude/sessions/{pid}.json"))).ok()?;
+    let id = str_at(&serde_json::from_slice(&raw).ok()?, "sessionId").to_string();
+    (!id.is_empty()).then_some(id)
+}
+
+fn claude_log(home: &Path, id: &str) -> Option<PathBuf> {
+    let name = format!("{id}.jsonl");
+    fs::read_dir(home.join(".claude/projects"))
+        .ok()?
+        .flatten()
+        .map(|dir| dir.path().join(&name))
+        .find(|path| path.is_file())
+}
+
+fn antigravity_log(home: &Path, id: &str) -> PathBuf {
+    home.join(".gemini/antigravity-cli/brain").join(id).join(".system_generated/logs/transcript.jsonl")
+}
+
+/// All rollout logs, newest first.
+fn codex_logs(home: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if depth < 4 {
+                    walk(&path, depth + 1, out);
+                }
+            } else if path.extension().is_some_and(|e| e == "jsonl") {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&home.join(".codex/sessions"), 0, &mut out);
+    sort_newest(&mut out);
+    out
+}
+
+fn codex_cwd(path: &Path) -> Option<String> {
+    read_first_record(path)?.pointer("/payload/cwd").and_then(Value::as_str).map(str::to_string)
+}
+
+/// Latest name of each thread: the index is append-only, so later lines win.
+fn codex_thread_names(home: &Path) -> HashMap<String, String> {
+    fs::read_to_string(home.join(".codex/session_index.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .map(|v| (str_at(&v, "id").to_string(), str_at(&v, "thread_name").to_string()))
+        .collect()
+}
+
+fn codex_ids_titled(home: &Path, title: &str) -> Vec<String> {
+    // "thread name | folder", possibly behind a spinner glyph.
+    let title = title.rsplit_once(" | ").map_or(title, |(name, _)| name).trim();
+    codex_thread_names(home)
+        .into_iter()
+        .filter(|(id, name)| !id.is_empty() && name.chars().count() >= 2 && title.ends_with(name.as_str()))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSummary {
+    pub provider: Provider,
+    pub id: String,
+    pub file_path: PathBuf,
+    pub mtime_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// Recent sessions of one provider, for choosing by hand.
+pub fn list_sessions(home: &Path, provider: Provider, max: usize) -> Vec<SessionSummary> {
+    let mut paths = match provider {
+        Provider::Claude => subdirs(&home.join(".claude/projects")).iter().flat_map(|d| jsonl_in(d)).collect(),
+        Provider::Codex => codex_logs(home),
+        Provider::Antigravity => subdirs(&home.join(".gemini/antigravity-cli/brain"))
+            .iter()
+            .map(|d| antigravity_log(home, file_name(d)))
+            .filter(|p| p.is_file())
+            .collect(),
+    };
+    sort_newest(&mut paths);
+    paths.truncate(max);
+    let names = if provider == Provider::Codex { codex_thread_names(home) } else { HashMap::new() };
+    paths
+        .into_iter()
+        .map(|path| {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+            let (id, title) = match provider {
+                Provider::Claude => (stem, claude_title(&path)),
+                Provider::Codex => {
+                    let named = names.iter().find(|(id, _)| !id.is_empty() && stem.contains(id.as_str()));
+                    named.map_or((stem.clone(), None), |(id, name)| (id.clone(), Some(name.clone())))
+                }
+                Provider::Antigravity => {
+                    let id = path.ancestors().nth(3).map(file_name).unwrap_or("").to_string();
+                    let title =
+                        read_first_record(&path).map(|r| antigravity::user_request(str_at(&r, "content")).to_string());
+                    (id, title)
+                }
+            };
+            let mtime_ms = fs::metadata(&path).map_or(0, |m| mtime_ms(&m));
+            let title = title.map(|t| t.chars().take(80).collect::<String>().replace('\n', " "));
+            SessionSummary { provider, id, file_path: path, mtime_ms, title: title.filter(|t| !t.is_empty()) }
+        })
+        .collect()
+}
+
+fn claude_title(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(size.saturating_sub(256 << 10))).ok()?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
+    let (mut custom, mut auto, mut first) = (None, None, None);
+    for line in text.lines() {
+        if !(line.contains("-title\"") || (first.is_none() && line.contains("\"type\":\"user\""))) {
+            continue;
+        }
+        let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
+        match str_at(&record, "type") {
+            "custom-title" => custom = Some(str_at(&record, "customTitle").to_string()),
+            "ai-title" => auto = Some(str_at(&record, "aiTitle").to_string()),
+            "user" if first.is_none() => {
+                first = record.pointer("/message/content").and_then(Value::as_str).and_then(claude::clean_user_text);
+            }
+            _ => {}
+        }
+    }
+    custom.or(auto).or(first)
+}
+
+/// Only session logs may be opened on request; anything else would expose arbitrary files.
+pub fn is_session_log(home: &Path, provider: Provider, path: &Path) -> bool {
+    let root = match provider {
+        Provider::Claude => home.join(".claude/projects"),
+        Provider::Codex => home.join(".codex/sessions"),
+        Provider::Antigravity => home.join(".gemini/antigravity-cli/brain"),
+    };
+    let (Ok(root), Ok(path)) = (root.canonicalize(), path.canonicalize()) else {
+        return false;
+    };
+    path.starts_with(root) && path.is_file() && path.extension().is_some_and(|e| e == "jsonl")
+}
+
+pub fn normalize_path(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let path = path.trim_end_matches('/');
+    if cfg!(windows) { path.to_lowercase() } else { path.to_string() }
+}
+
+pub fn encode_claude_project_dir(cwd: &str) -> String {
+    cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+}
+
+fn file_name(path: &Path) -> &str {
+    path.file_name().and_then(|n| n.to_str()).unwrap_or("")
+}
+
+fn subdirs(dir: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    entries.map(|e| e.path()).filter(|p| p.is_dir()).collect()
+}
+
+fn files_in(dir: &Path, extension: &str) -> Vec<PathBuf> {
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    entries.map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == extension)).collect()
+}
+
+fn jsonl_in(dir: &Path) -> Vec<PathBuf> {
+    files_in(dir, "jsonl")
+}
+
+fn sort_newest(paths: &mut [PathBuf]) {
+    paths.sort_by_cached_key(|p| std::cmp::Reverse(fs::metadata(p).map_or(0, |m| mtime_ms(&m))));
+}
+
+fn newest(mut paths: Vec<PathBuf>) -> Option<PathBuf> {
+    sort_newest(&mut paths);
+    paths.into_iter().next()
+}

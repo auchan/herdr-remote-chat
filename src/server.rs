@@ -1,0 +1,345 @@
+use crate::app::App;
+use crate::auth::{self, PAIRING_TTL, constant_time_eq};
+use crate::config::{AccessMode, Config, valid_public_url};
+use crate::hc::{self, Terminal, is_valid_address};
+use crate::parsers::Provider;
+use crate::process::Failure;
+use crate::sessions::{self, SessionBinding};
+use crate::sync::{self, HOLD, Position};
+use crate::{access, assets};
+use axum::extract::{Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use tower_http::compression::CompressionLayer;
+
+type Shared = State<Arc<App>>;
+type Reply = Result<Json<Value>, ApiError>;
+
+pub struct ApiError {
+    status: StatusCode,
+    code: &'static str,
+    message: String,
+}
+
+impl ApiError {
+    fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+        Self { status, code, message: message.into() }
+    }
+
+    fn bad_request(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
+    }
+}
+
+impl From<Failure> for ApiError {
+    fn from(failure: Failure) -> Self {
+        if failure.code == Some(hc::EXIT_BLOCKED) {
+            return Self::new(StatusCode::CONFLICT, "blocked", "Agent 正在等待确认，请先处理确认请求");
+        }
+        Self::new(StatusCode::BAD_GATEWAY, "hc", failure.message)
+    }
+}
+
+impl From<std::io::Error> for ApiError {
+    fn from(error: std::io::Error) -> Self {
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "io", error.to_string())
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.status, Json(json!({ "error": self.message, "code": self.code }))).into_response()
+    }
+}
+
+pub fn router(app: Arc<App>) -> Router {
+    let private = Router::new()
+        .route("/api/sync", get(sync_updates))
+        .route("/api/status", get(status))
+        .route("/api/history", get(history))
+        .route("/api/sessions", get(list_sessions))
+        .route("/api/bind", post(bind))
+        .route("/api/send", post(send))
+        .route("/api/keys", post(keys))
+        .route("/api/interrupt", post(interrupt))
+        .route("/api/access", get(access_settings).put(change_access))
+        .route("/api/access/start", post(start_access))
+        .route("/api/access/stop", post(stop_access))
+        .route("/api/pair", post(pair))
+        .route("/api/logout", post(logout))
+        .route("/api/shutdown", post(shutdown))
+        .route_layer(middleware::from_fn_with_state(app.clone(), require_auth));
+    Router::new()
+        .route("/api/health", get(health))
+        .route("/api/auth", post(login))
+        .merge(private)
+        .layer(middleware::map_response(no_store))
+        .fallback(assets::serve)
+        .layer(CompressionLayer::new())
+        .with_state(app)
+}
+
+async fn require_auth(State(app): Shared, request: Request, next: Next) -> Response {
+    if auth::is_authorized(request.headers(), &app.token) {
+        next.run(request).await
+    } else {
+        ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", "请先登录").into_response()
+    }
+}
+
+async fn no_store(mut response: Response) -> Response {
+    response.headers_mut().entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
+    response
+}
+
+/// Public, so it says nothing about how the bridge is reachable.
+async fn health() -> Json<Value> {
+    Json(json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") }))
+}
+
+#[derive(Deserialize)]
+struct Login {
+    token: Option<String>,
+    code: Option<String>,
+}
+
+async fn login(State(app): Shared, headers: HeaderMap, Json(body): Json<Login>) -> Response {
+    let by_token = body.token.is_some_and(|token| constant_time_eq(token.trim(), &app.token));
+    if !by_token && !body.code.is_some_and(|code| app.pairing.redeem(&code)) {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        return ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", "配对码或 token 无效").into_response();
+    }
+    let https = headers.get("x-forwarded-proto").is_some_and(|proto| proto == "https");
+    ([(header::SET_COOKIE, auth::auth_cookie(&app.token, https))], Json(json!({ "ok": true }))).into_response()
+}
+
+async fn logout() -> impl IntoResponse {
+    let expired = format!("{}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0", auth::COOKIE_NAME);
+    ([(header::SET_COOKIE, expired)], Json(json!({ "ok": true })))
+}
+
+async fn sync_updates(State(app): Shared, Query(position): Query<Position>) -> Json<sync::Update> {
+    Json(sync::wait_for_update(&app, &position, HOLD).await)
+}
+
+async fn status(State(app): Shared) -> Json<Value> {
+    Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "pid": std::process::id(),
+        "localUrl": format!("http://127.0.0.1:{}", app.port),
+        "clients": app.clients.load(Ordering::Relaxed),
+        "access": app.access.status(),
+    }))
+}
+
+fn terminal(app: &App, address: &str) -> Result<Terminal, ApiError> {
+    app.terminal(address)
+        .filter(|_| is_valid_address(address))
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "这个终端已经不在了"))
+}
+
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    address: String,
+    before: u64,
+}
+
+async fn history(State(app): Shared, Query(q): Query<HistoryQuery>) -> Reply {
+    let terminal = terminal(&app, &q.address)?;
+    let (messages, more) = blocking(move || sync::earlier_messages(&app, &terminal, q.before)).await?;
+    Ok(Json(json!({ "messages": messages, "more": more })))
+}
+
+#[derive(Deserialize)]
+struct Target {
+    address: String,
+}
+
+async fn list_sessions(State(app): Shared, Query(q): Query<Target>) -> Reply {
+    let terminal = terminal(&app, &q.address)?;
+    let Some(provider) = terminal.provider.as_deref().filter(|_| !terminal.remote).and_then(Provider::parse) else {
+        return Ok(Json(json!({ "sessions": [], "current": null })));
+    };
+    let (sessions, current) =
+        blocking(move || (sessions::list_sessions(&app.home, provider, 30), app.session_of(&terminal).map(|s| s.path)))
+            .await?;
+    Ok(Json(json!({ "sessions": sessions, "current": current })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Bind {
+    address: String,
+    /// None goes back to automatic matching.
+    file_path: Option<PathBuf>,
+}
+
+async fn bind(State(app): Shared, Json(body): Json<Bind>) -> Reply {
+    let terminal = terminal(&app, &body.address)?;
+    let binding = match body.file_path {
+        None => None,
+        Some(file_path) => {
+            let provider = terminal.provider.as_deref().and_then(Provider::parse);
+            let provider = provider
+                .filter(|p| sessions::is_session_log(&app.home, *p, &file_path))
+                .ok_or_else(|| ApiError::bad_request("这不是该 Agent 的会话文件"))?;
+            Some(SessionBinding { provider, file_path })
+        }
+    };
+    app.bind(&body.address, binding)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct Outgoing {
+    address: String,
+    text: String,
+}
+
+async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
+    /// Windows limits a command line to 32767 UTF-16 units.
+    const MAX_UNITS: usize = 30_000;
+
+    terminal(&app, &body.address)?;
+    let text = body.text.trim();
+    if text.is_empty() {
+        return Err(ApiError::bad_request("内容为空"));
+    }
+    if text.encode_utf16().count() > MAX_UNITS || text.contains('\0') {
+        return Err(ApiError::bad_request("内容太长，最多约 3 万字"));
+    }
+    hc::send_text(&body.address, text).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct Keys {
+    address: String,
+    keys: Vec<String>,
+    /// Lines the user was looking at when answering a prompt. If they are no longer on the
+    /// screen, the keys would answer something else.
+    #[serde(default)]
+    expect: Vec<String>,
+}
+
+async fn keys(State(app): Shared, Json(body): Json<Keys>) -> Reply {
+    terminal(&app, &body.address)?;
+    let valid = |key: &String| {
+        !key.starts_with('-') && (1..=16).contains(&key.len()) && key.chars().all(|c| c.is_ascii_graphic())
+    };
+    if body.keys.is_empty() || body.keys.len() > 20 || !body.keys.iter().all(valid) {
+        return Err(ApiError::bad_request("按键无效"));
+    }
+    if !body.expect.is_empty() {
+        let screen = hc::read_screen(&body.address, 0).await?;
+        if !shows_all(&screen, &body.expect) {
+            return Err(ApiError::new(StatusCode::CONFLICT, "stale", "终端内容已经变化，请重新确认"));
+        }
+    }
+    hc::send_keys(&body.address, &body.keys).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub fn shows_all(screen: &str, expected: &[String]) -> bool {
+    let words = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lines: Vec<String> = screen.lines().map(words).collect();
+    expected.iter().all(|e| lines.iter().any(|line| *line == words(e)))
+}
+
+async fn interrupt(State(app): Shared, Json(body): Json<Target>) -> Reply {
+    terminal(&app, &body.address)?;
+    hc::interrupt(&body.address).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn access_settings(State(app): Shared) -> Json<Value> {
+    let config = app.config.lock().unwrap();
+    Json(json!({
+        "mode": config.access_mode,
+        "autoStart": config.auto_start,
+        "tunnelUrl": config.tunnel_url,
+        "hasTunnelToken": !config.tunnel_token.is_empty(),
+        // False while settings come from environment variables and would be gone next time.
+        "saved": Config::saved(&app.data_dir).unwrap_or_default() == *config,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AccessChange {
+    mode: AccessMode,
+    auto_start: bool,
+    #[serde(default)]
+    tunnel_url: String,
+    /// Left out to keep the saved one.
+    tunnel_token: Option<String>,
+}
+
+async fn change_access(State(app): Shared, Json(body): Json<AccessChange>) -> Result<Json<Value>, ApiError> {
+    let url = body.tunnel_url.trim().trim_end_matches('/');
+    if !url.is_empty() && !valid_public_url(url) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_url", "公网地址应类似 https://chat.example.com"));
+    }
+    {
+        let mut config = app.config.lock().unwrap();
+        let mut next = config.clone();
+        next.access_mode = body.mode;
+        next.auto_start = body.auto_start;
+        next.tunnel_url = url.to_string();
+        if let Some(token) = body.tunnel_token.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+            next.tunnel_token = token;
+        }
+        next.save(&app.data_dir)?;
+        *config = next;
+    }
+    Ok(access_settings(State(app)).await)
+}
+
+async fn start_access(State(app): Shared) -> Json<access::Status> {
+    let config = app.config.lock().unwrap().clone();
+    // Restarting drops the connection this request may have come through, and with it the
+    // request; the work must finish regardless.
+    let task = tokio::spawn({
+        let app = app.clone();
+        async move { app.access.start(&config).await }
+    });
+    let _ = task.await;
+    Json(app.access.status())
+}
+
+async fn stop_access(State(app): Shared) -> Json<access::Status> {
+    let task = tokio::spawn({
+        let app = app.clone();
+        async move { app.access.stop().await }
+    });
+    let _ = task.await;
+    Json(app.access.status())
+}
+
+async fn pair(State(app): Shared) -> Json<Value> {
+    Json(json!({
+        "code": app.pairing.issue(),
+        "expiresIn": PAIRING_TTL.as_secs(),
+        "url": app.access.status().url,
+    }))
+}
+
+async fn shutdown(State(app): Shared) -> Json<Value> {
+    app.shutdown.send_replace(true);
+    Json(json!({ "ok": true }))
+}

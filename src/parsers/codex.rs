@@ -1,0 +1,108 @@
+//! `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`
+
+use super::tool::describe;
+use super::{ChatMessage, MAX_TEXT, MAX_THINKING, Role, Transcript, clip_text, opt_string, str_at};
+use serde_json::Value;
+
+pub fn apply(out: &mut Transcript, id: u64, record: &Value) {
+    if str_at(record, "type") != "response_item" {
+        return;
+    }
+    let Some(item) = record.get("payload") else {
+        return;
+    };
+    let timestamp = opt_string(record, "timestamp");
+    let call_id = || match str_at(item, "call_id") {
+        "" => str_at(item, "id"),
+        call_id => call_id,
+    };
+    match str_at(item, "type") {
+        "message" => {
+            let role = match str_at(item, "role") {
+                "user" => Role::User,
+                "assistant" => Role::Assistant,
+                _ => return,
+            };
+            let blocks = item.get("content").and_then(Value::as_array);
+            let mut message = ChatMessage::new(id, role, timestamp);
+            let mut texts = Vec::new();
+            for block in blocks.into_iter().flatten() {
+                match str_at(block, "type") {
+                    "input_text" | "output_text" | "text" => {
+                        let text = str_at(block, "text");
+                        if role == Role::Assistant || !is_injected(text) {
+                            texts.push(text);
+                        }
+                    }
+                    "input_image" => message.images += 1,
+                    _ => {}
+                }
+            }
+            message.text = clip_text(texts.join("\n").trim(), MAX_TEXT);
+            out.push(message);
+        }
+        "reasoning" => {
+            let summary = item.get("summary").and_then(Value::as_array);
+            let parts: Vec<&str> = summary.into_iter().flatten().map(|s| str_at(s, "text")).collect();
+            let mut message = ChatMessage::new(id, Role::Assistant, timestamp);
+            message.thinking = clip_text(parts.join("\n\n").trim(), MAX_THINKING);
+            out.push(message);
+        }
+        "function_call" | "custom_tool_call" => {
+            let input = item.get("arguments").or_else(|| item.get("input")).unwrap_or(&Value::Null);
+            let mut message = ChatMessage::new(id, Role::Assistant, timestamp);
+            message.tools.push(describe(call_id(), str_at(item, "name"), input));
+            out.push(message);
+        }
+        "function_call_output" | "custom_tool_call_output" => {
+            let (text, is_error) = output_text(item.get("output"));
+            out.finish_tool(call_id(), &text, is_error);
+        }
+        _ => {}
+    }
+}
+
+fn is_injected(text: &str) -> bool {
+    const INJECTED: [&str; 9] = [
+        "<environment_context",
+        "<permissions",
+        "<agents",
+        "<skills_instructions",
+        "<user_instructions",
+        "<turn_aborted",
+        "<subagent_notification",
+        "# AGENTS.md instructions",
+        "<recommended_plugins",
+    ];
+    let text = text.trim_start();
+    INJECTED.iter().any(|p| text.get(..p.len()).is_some_and(|head| head.eq_ignore_ascii_case(p)))
+}
+
+fn output_text(output: Option<&Value>) -> (String, bool) {
+    let joined = match output {
+        Some(Value::String(s)) => match serde_json::from_str::<Value>(s) {
+            Ok(v) if v.get("output").is_some_and(Value::is_string) => {
+                let code = v.pointer("/metadata/exit_code").and_then(Value::as_i64).unwrap_or(0);
+                return (str_at(&v, "output").to_string(), code != 0);
+            }
+            _ => s.clone(),
+        },
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|i| match str_at(i, "type") {
+                "input_image" => "[图片]",
+                _ => str_at(i, "text"),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(other) => other.to_string(),
+        None => String::new(),
+    };
+    let is_error = joined.starts_with("Script failed");
+    // Codex reports run time first; the program's own output follows.
+    let body = match joined.split_once("Output:\n") {
+        Some((head, rest)) if head.starts_with("Script ") => rest.trim_start().to_string(),
+        _ => joined,
+    };
+    (body, is_error)
+}

@@ -1,0 +1,11 @@
+/target/
+/.data/
+/web/dist/
+/web/node_modules/
+*.log
+.DS_Store
+Thumbs.db
+
+# Written by herdr-app check
+/mods/*/gpui-kit.d.ts
+/mods/*/jsconfig.json

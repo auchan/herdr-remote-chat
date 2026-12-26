@@ -1,0 +1,141 @@
+import { ArrowDown, CircleAlert, LoaderCircle } from "lucide-react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { clock } from "../lib/format";
+import { type Chat, dismiss, loadEarlier, type Outgoing, sendText } from "../lib/store";
+import { toTurns, type Turn } from "../lib/turns";
+import type { Terminal } from "../lib/types";
+import { Markdown } from "./Markdown";
+import { Steps } from "./Steps";
+import { Button } from "./ui";
+
+const bubble = "max-w-[85%] rounded-2xl bg-fill px-4 py-2.5 break-words whitespace-pre-wrap";
+
+const TurnView = memo(function TurnView({ turn, live }: { turn: Turn; live: boolean }) {
+  if (turn.role === "user") {
+    return (
+      <article className="flex flex-col items-end gap-1" title={clock(turn.timestamp)}>
+        <div className={bubble}>
+          {turn.blocks.map((b) => b.type === "text" && <span key={b.key}>{b.text}</span>)}
+          {turn.images > 0 && <div className="text-sm text-muted">{turn.images} 张图片</div>}
+        </div>
+      </article>
+    );
+  }
+  return (
+    <article className="space-y-3" title={clock(turn.timestamp)}>
+      {turn.blocks.map((block, i) =>
+        block.type === "text" ? <Markdown key={block.key} text={block.text} />
+        : <Steps key={block.key} steps={block.steps} live={live && i === turn.blocks.length - 1} />)}
+    </article>
+  );
+});
+
+function OutgoingView({ address, message }: { address: string; message: Outgoing }) {
+  return (
+    <article className="flex flex-col items-end gap-1.5">
+      <div className={`${bubble} ${message.state === "sending" ? "opacity-60" : ""}`}>{message.text}</div>
+      {message.state === "failed" ?
+        <div className="flex flex-wrap items-center justify-end gap-x-3 text-sm text-bad">
+          <span className="flex items-center gap-1.5"><CircleAlert size={14} />没有发送：{message.error}</span>
+          <button
+            type="button"
+            className="min-h-9 font-medium underline underline-offset-2"
+            onClick={() => {
+              dismiss(address, message.key);
+              void sendText(address, message.text);
+            }}
+          >
+            重试
+          </button>
+          <button type="button" className="min-h-9 text-muted" onClick={() => dismiss(address, message.key)}>删除</button>
+        </div>
+      : <div className="text-xs text-faint">{message.state === "sending" ? "发送中" : "已送达"}</div>}
+    </article>
+  );
+}
+
+export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat }) {
+  const turnsRef = useRef<Turn[]>([]);
+  const turns = toTurns(chat.messages, turnsRef.current);
+  useEffect(() => {
+    turnsRef.current = turns;
+  });
+
+  const box = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  const [away, setAway] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const toEnd = () => box.current?.scrollTo({ top: box.current.scrollHeight });
+
+  // Follow the end while the reader is there, whatever makes the content or the box resize.
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(() => pinned.current && toEnd());
+    observer.observe(box.current!);
+    observer.observe(content.current!);
+    return () => observer.disconnect();
+  }, []);
+  // Sending means wanting to see what happens next.
+  useEffect(() => {
+    pinned.current = true;
+    toEnd();
+  }, [chat.outgoing.length]);
+
+  const earlier = async () => {
+    setLoading(true);
+    const height = box.current!.scrollHeight;
+    const top = box.current!.scrollTop;
+    try {
+      await loadEarlier(terminal.address);
+      requestAnimationFrame(() => box.current?.scrollTo({ top: top + box.current.scrollHeight - height }));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const working = terminal.status === "working";
+  const last = turns.at(-1);
+  const busyInSteps = last?.role === "assistant" && last.blocks.at(-1)?.type === "steps";
+  return (
+    <div className="relative min-h-0 flex-1">
+      <div
+        ref={box}
+        className="h-full overflow-y-auto overscroll-contain [overflow-anchor:none]"
+        onScroll={(e) => {
+          const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
+          const distance = scrollHeight - scrollTop - clientHeight;
+          pinned.current = distance < 80;
+          setAway(distance > 400);
+        }}
+      >
+        <div ref={content} className="mx-auto max-w-3xl space-y-7 px-4 pt-6 pb-8 sm:px-6">
+          {chat.more && (
+            <div className="text-center">
+              <Button variant="quiet" disabled={loading} onClick={() => void earlier()}>
+                {loading ? "加载中" : "查看更早的消息"}
+              </Button>
+            </div>
+          )}
+          {turns.map((turn) => <TurnView key={turn.key} turn={turn} live={working && turn === last} />)}
+          {chat.outgoing.map((message) => <OutgoingView key={message.key} address={terminal.address} message={message} />)}
+          {working && !busyInSteps && (
+            <div className="flex items-center gap-2 text-sm">
+              <LoaderCircle size={15} className="animate-spin text-faint" />
+              <span className="shimmer truncate">{terminal.statusMsg || "正在工作"}</span>
+            </div>
+          )}
+        </div>
+      </div>
+      {away && (
+        <button
+          type="button"
+          aria-label="回到最新消息"
+          onClick={toEnd}
+          className="absolute bottom-3 left-1/2 grid size-10 -translate-x-1/2 place-items-center rounded-full border border-line bg-raised shadow-md"
+        >
+          <ArrowDown size={18} />
+        </button>
+      )}
+    </div>
+  );
+}

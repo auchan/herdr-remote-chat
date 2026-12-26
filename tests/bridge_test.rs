@@ -1,0 +1,211 @@
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use herdr_remote_chat::access::tailscale::{Mapping, root_mapping};
+use herdr_remote_chat::access::{LogLine, read_log_line};
+use herdr_remote_chat::app::App;
+use herdr_remote_chat::auth::Pairing;
+use herdr_remote_chat::config::{Config, valid_public_url};
+use herdr_remote_chat::hc::{Applied, Snapshot, apply_event, is_valid_address, terminals_of};
+use herdr_remote_chat::server::{router, shows_all};
+use herdr_remote_chat::sync::{Position, wait_for_update};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tempfile::{TempDir, tempdir};
+use tower::ServiceExt;
+
+const TOKEN: &str = "test-token-0123456789";
+
+fn app() -> (TempDir, Arc<App>) {
+    let dir = tempdir().unwrap();
+    let app = App::new(TOKEN.into(), 1, dir.path().into(), dir.path(), Config::default());
+    (dir, app)
+}
+
+fn record(address: &str, app: &str, state: &str) -> Value {
+    json!({"address":address,"state":"live","cwd":"/w","title":"T","status_ms":1,
+           "foreground":{"name":app,"cwd":"/w/proj","pid":7},"status":{"app":app,"state":state}})
+}
+
+async fn call(app: &Arc<App>, request: Request<Body>) -> (StatusCode, Option<String>, Value) {
+    let response = router(app.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let cookie = response.headers().get(header::SET_COOKIE).map(|v| v.to_str().unwrap().to_string());
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    (status, cookie, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+fn post(path: &str) -> axum::http::request::Builder {
+    Request::post(path).header(header::CONTENT_TYPE, "application/json")
+}
+
+#[test]
+fn events_update_terminals() {
+    let mut records = Default::default();
+    let snapshot = json!({"seq":1,"terminals":[
+        record("t1", "codex", "idle"),
+        record("m/t2", "claude-code", "working"),
+        {"address":"t3","state":"live","title":"C:\\pwsh.exe","foreground":{"name":"pwsh.exe","cwd":"C:\\x"}},
+        {"address":"t4","state":"finished"}]});
+    assert_eq!(apply_event(&mut records, &snapshot), Applied::Changed);
+    let list = terminals_of(&records);
+    let brief: Vec<_> = list.iter().map(|t| (t.address.as_str(), t.status.as_str(), t.remote)).collect();
+    assert_eq!(brief, [("m/t2", "working", true), ("t1", "idle", false), ("t3", "shell", false)]);
+    assert_eq!((list[2].title.as_str(), list[2].provider.as_deref()), ("pwsh.exe", None));
+
+    let event = |kind: &str, terminal: &str, data: Value| json!({"method":"event","params":{"type":kind,"terminal":terminal,"data":data}});
+    let blocked =
+        event("status", "t1", json!({"status":{"app":"codex","state":"blocked","kind":"permission"},"status_ms":9}));
+    assert_eq!(apply_event(&mut records, &blocked), Applied::Changed);
+    let first = &terminals_of(&records)[0];
+    assert_eq!((first.address.as_str(), first.status_kind.as_deref()), ("t1", Some("permission")));
+
+    assert_eq!(apply_event(&mut records, &json!({"method":"heartbeat"})), Applied::Nothing);
+    assert_eq!(apply_event(&mut records, &event("created", "t9", json!({}))), Applied::NeedsSnapshot);
+    assert_eq!(apply_event(&mut records, &event("status", "t9", json!({}))), Applied::NeedsSnapshot);
+}
+
+#[test]
+fn addresses_cannot_smuggle_options() {
+    assert!(["t1", "aliyun/t1", "my.box/t1b"].iter().all(|a| is_valid_address(a)));
+    assert!(["", "--force", "a/--x", "a/b/c", "t1 x", "/t1"].iter().all(|a| !is_valid_address(a)));
+}
+
+#[test]
+fn cloudflared_log_lines() {
+    let url = read_log_line("INF |  https://cool-cat-123.trycloudflare.com  |");
+    assert_eq!(url, Some(LogLine::Url("https://cool-cat-123.trycloudflare.com".into())));
+    assert_eq!(read_log_line("INF Registered tunnel connection connIndex=0"), Some(LogLine::Connected));
+    assert!(
+        matches!(read_log_line("quick tunnel provisioning failed with status 429"), Some(LogLine::Error(m)) if m.code == "rate_limited")
+    );
+    assert_eq!(read_log_line("INF Requesting new quick Tunnel on trycloudflare.com..."), None);
+}
+
+#[test]
+fn tailscale_never_touches_foreign_mappings() {
+    let status = |proxy: &str| json!({"TCP":{"443":{"HTTPS":true}},"Web":{"pc.x.ts.net:443":{"Handlers":{"/":{"Proxy":proxy}}}}});
+    let check = |s: &Value| root_mapping(s, "pc.x.ts.net", 8787);
+    assert_eq!(check(&Value::Null), Mapping::Free);
+    assert_eq!(check(&status("http://127.0.0.1:8787")), Mapping::Ours);
+    assert_eq!(check(&status("http://127.0.0.1:3000")), Mapping::Taken("http://127.0.0.1:3000".into()));
+    assert!(matches!(check(&json!({"TCP":{"443":{"TCPForward":"x"}}})), Mapping::Taken(_)));
+}
+
+#[test]
+fn small_validators() {
+    assert!(valid_public_url("https://a.example.com"));
+    assert!(!valid_public_url("http://a.example.com") && !valid_public_url("https://a.example.com/x?y"));
+    let screen = "  Do you want to proceed?\n ❯ 1. Yes\n   2. No";
+    assert!(shows_all(screen, &["Do you  want to proceed?".into(), "2. No".into()]));
+    assert!(!shows_all(screen, &["3. Maybe".into()]));
+
+    let pairing = Pairing::default();
+    let (old, code) = (pairing.issue(), pairing.issue());
+    assert!(!pairing.redeem(&old), "a new code replaces the old one");
+    assert!(pairing.redeem(&code.to_lowercase()));
+    assert!(!pairing.redeem(&code), "single use");
+}
+
+#[tokio::test]
+async fn login_and_authorization() {
+    let (_dir, app) = app();
+    let get = |cookie: Option<&str>| {
+        let request = Request::get("/api/status");
+        cookie.iter().fold(request, |r, c| r.header(header::COOKIE, *c)).body(Body::empty()).unwrap()
+    };
+    assert_eq!(call(&app, get(None)).await.0, StatusCode::UNAUTHORIZED);
+    let by_query = Request::get(format!("/api/status?token={TOKEN}")).body(Body::empty()).unwrap();
+    assert_eq!(call(&app, by_query).await.0, StatusCode::UNAUTHORIZED);
+
+    let login = |body: Value, https: bool| {
+        let request = post("/api/auth");
+        let request = if https { request.header("x-forwarded-proto", "https") } else { request };
+        request.body(Body::from(body.to_string())).unwrap()
+    };
+    assert_eq!(call(&app, login(json!({"token":"wrong"}), false)).await.0, StatusCode::UNAUTHORIZED);
+    let (status, cookie, _) = call(&app, login(json!({"code": app.pairing.issue()}), true)).await;
+    let cookie = cookie.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert!(cookie.contains("; Secure") && cookie.contains("; HttpOnly"));
+    let pair = cookie.split(';').next().unwrap();
+    assert_eq!(call(&app, get(Some(pair))).await.0, StatusCode::OK);
+
+    let health = Request::get("/api/health").body(Body::empty()).unwrap();
+    let (_, _, body) = call(&app, health).await;
+    assert_eq!(body.as_object().unwrap().keys().collect::<Vec<_>>(), ["ok", "version"]);
+}
+
+#[tokio::test]
+async fn settings_keep_the_tunnel_token_secret() {
+    let (dir, app) = app();
+    let put = |body: Value| {
+        Request::put("/api/access")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let named = json!({"mode":"named","autoStart":true,"tunnelUrl":"https://a.example.com/","tunnelToken":"s3cret"});
+    let (status, _, body) = call(&app, put(named)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"mode":"named","autoStart":true,"tunnelUrl":"https://a.example.com","hasTunnelToken":true,"saved":true})
+    );
+
+    // Settings from the environment are in effect but not on disk.
+    app.config.lock().unwrap().auto_start = false;
+    let get = Request::get("/api/access").header(header::AUTHORIZATION, format!("Bearer {TOKEN}"));
+    assert_eq!(call(&app, get.body(Body::empty()).unwrap()).await.2["saved"], json!(false));
+
+    // Leaving the token out keeps it.
+    call(&app, put(json!({"mode":"off","autoStart":false}))).await;
+    let saved: Config = serde_json::from_slice(&fs::read(dir.path().join("config.json")).unwrap()).unwrap();
+    assert_eq!(saved.tunnel_token, "s3cret");
+    let bad = put(json!({"mode":"named","autoStart":true,"tunnelUrl":"javascript:alert(1)"}));
+    assert_eq!(call(&app, bad).await.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn sync_sends_only_what_changed() {
+    let (dir, app) = app();
+    let project = dir.path().join(".claude/projects/-w-proj");
+    fs::create_dir_all(&project).unwrap();
+    let log = project.join("s.jsonl");
+    let line = |text: &str| format!("{}\n", json!({"type":"user","message":{"content":text}}));
+    fs::write(&log, line("一")).unwrap();
+    let mut records = Default::default();
+    apply_event(&mut records, &json!({"terminals":[record("t1", "claude-code", "idle")]}));
+    app.terminals.send_replace(Snapshot { rev: 5, terminals: terminals_of(&records), error: None });
+
+    let short = Duration::from_millis(50);
+    let mut at = Position { address: Some("t1".into()), ..Position::default() };
+    let first = wait_for_update(&app, &at, short).await;
+    assert!(first.access.is_some() && first.screen.is_none());
+    let chat = first.chat.unwrap();
+    assert!(chat.reset);
+    assert_eq!(chat.messages.len(), 1);
+
+    at.agents = first.agents.unwrap().rev;
+    at.access = first.access.unwrap().rev;
+    (at.epoch, at.rev) = (chat.epoch, chat.rev);
+    let idle = wait_for_update(&app, &at, short).await;
+    assert!(idle.agents.is_none() && idle.access.is_none() && idle.chat.is_none());
+
+    // An append is noticed while the request is already waiting.
+    let started = Instant::now();
+    let writer = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        OpenOptions::new().append(true).open(&log).unwrap().write_all(line("二").as_bytes()).unwrap();
+    });
+    let update = wait_for_update(&app, &at, Duration::from_secs(5)).await;
+    writer.await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    let chat = update.chat.unwrap();
+    assert!(!chat.reset);
+    assert_eq!(chat.messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["二"]);
+}
