@@ -62,6 +62,7 @@ export const api = {
   control: (address: string, set: "model" | "effort" | "mode", to: string) =>
     post<Controls>("/api/controls", { address, set, to }),
   contextWindow: (address: string) => post<Controls>("/api/controls/window", { address }),
+  end: (address: string) => post("/api/end", { address }),
   interrupt: (address: string) => post("/api/interrupt", { address }),
   agents: (machine: string | null) => get<{ installed: Provider[] }>("/api/agents", machine ? { machine } : {}),
   folders: (path: string) => get<{ path: string; parent: string | null; folders: string[] }>("/api/folders", { path }),

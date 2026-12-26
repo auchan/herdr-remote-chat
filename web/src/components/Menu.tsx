@@ -69,6 +69,27 @@ export function Menu({ label, icon, face, end, className, onOpen, children }: {
   );
 }
 
+/** What a right click opens, at the pointer. */
+export function PointMenu({ at: [x, y], onClose, children }: { at: [number, number]; onClose: () => void; children: ReactNode }) {
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = menu.current!;
+    el.showPopover();
+    el.style.left = `${Math.max(8, Math.min(x, innerWidth - el.offsetWidth - 8))}px`;
+    el.style.top = `${Math.max(8, Math.min(y, innerHeight - el.offsetHeight - 8))}px`;
+  }, [x, y]);
+  return (
+    <div
+      ref={menu}
+      popover="auto"
+      onToggle={(e) => e.newState === "closed" && onClose()}
+      className="fixed inset-auto m-0 w-60 rounded-[0.625rem] border border-line bg-raised p-1 text-fg shadow-xl"
+    >
+      {children}
+    </div>
+  );
+}
+
 export function MenuItem({ icon, note, children, ...props }: React.ComponentProps<"button"> & { icon: ReactNode; note?: ReactNode }) {
   return (
     <button

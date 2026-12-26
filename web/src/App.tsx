@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AgentList, AgentRail } from "./components/AgentList";
 import { ChatView } from "./components/ChatView";
+import { Ending } from "./components/Ending";
 import { Login } from "./components/Login";
 import { NewSpace } from "./components/NewSession";
 import { Panes } from "./components/Panes";
@@ -69,6 +70,7 @@ export function App() {
           : <p className="grid h-full place-content-center p-6 text-sm text-faint">{w.connecting}</p>}
         </main>}
       {newSpace && <NewSpace onClose={() => setNewSpace(false)} />}
+      <Ending />
       {settings && <Settings onClose={() => setSettings(false)} />}
     </div>
   );

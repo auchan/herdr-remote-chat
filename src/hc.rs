@@ -37,6 +37,8 @@ pub struct Terminal {
     pub space: Option<String>,
     /// Checked out in `cwd`; only known on this computer.
     pub branch: Option<String>,
+    /// Without an agent: something other than the shell is running.
+    pub busy: bool,
     /// How often it has stopped working.
     pub turn: u64,
     /// No person has looked at it since its last turn, see [`seen_turn`].
@@ -125,6 +127,7 @@ pub fn terminal_from(record: &Value) -> Option<Terminal> {
         space: text("/labels/herdr.space")
             .map(|id| spaces::qualify(id, address.split_once('/').map_or("", |(machine, _)| machine))),
         branch: None,
+        busy: provider.is_none() && program.is_some_and(|p| !is_shell(p)),
         remote: address.contains('/'),
         address,
         status: status.to_string(),
@@ -344,6 +347,15 @@ pub async fn send_keys(address: &str, keys: &[String]) -> Result<(), Failure> {
     let mut args = vec!["keys", "--", address];
     args.extend(keys.iter().map(String::as_str));
     hc(&args, QUICK).await.map(drop)
+}
+
+/// Ends the terminal and what runs in it, which takes a program that won't go some seconds.
+pub async fn end(address: &str) -> Result<(), Failure> {
+    match hc(&["kill", "--json", "--", address], Duration::from_secs(20)).await {
+        // Some terminals leave the list as they end, and `hc` then misses them.
+        Err(failure) if !failure.message.contains("\"not_found\"") => Err(failure),
+        _ => Ok(()),
+    }
 }
 
 pub async fn interrupt(address: &str) -> Result<(), Failure> {

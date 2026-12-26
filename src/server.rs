@@ -79,6 +79,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/keys", post(keys))
         .route("/api/terminal", get(live_terminal))
         .route("/api/interrupt", post(interrupt))
+        .route("/api/end", post(end))
         .route("/api/seen", post(seen))
         .route("/api/controls", get(controls_of).post(set_control))
         .route("/api/controls/choices", get(choices))
@@ -384,6 +385,12 @@ pub fn shows_all(screen: &str, expected: &[String]) -> bool {
 async fn interrupt(State(app): Shared, Json(body): Json<Target>) -> Reply {
     terminal(&app, &body.address)?;
     hc::interrupt(&body.address).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn end(State(app): Shared, Json(body): Json<Target>) -> Reply {
+    terminal(&app, &body.address)?;
+    hc::end(&body.address).await?;
     Ok(Json(json!({ "ok": true })))
 }
 

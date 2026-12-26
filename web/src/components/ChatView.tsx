@@ -1,4 +1,4 @@
-import { ChevronLeft, Columns2, History, Maximize2, MessageSquareText, Minimize2, Rows2, SquareTerminal, X } from "lucide-react";
+import { ChevronLeft, CircleX, Columns2, Ellipsis, History, Maximize2, MessageSquareText, Minimize2, Rows2, SquareTerminal, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parseAnsi } from "../lib/ansi";
 import { ApiError, api } from "../lib/api";
@@ -7,12 +7,13 @@ import { projectOf, providerName, tidyPath } from "../lib/format";
 import { w } from "../lib/i18n";
 import { touch, useLook } from "../lib/look";
 import { activeTab, MAX_PANES, panesOf } from "../lib/panes";
-import { closeTerminal, inTerminal, isNew, removePane, setTerminalView, showAsText, splitFrom, toggleZoom, useChat, useShown, useStore } from "../lib/store";
+import { closeTerminal, end, inTerminal, isNew, removePane, setTerminalView, showAsText, splitFrom, toggleZoom, useChat, useShown, useStore } from "../lib/store";
 import type { Terminal } from "../lib/types";
 import { Approval, KeyRow } from "./Approval";
 import { StatusMark } from "./AgentList";
 import { Composer } from "./Composer";
 import type { LiveHandle } from "./LiveTerminal";
+import { Menu, MenuItem } from "./Menu";
 import { ProviderIcon } from "./ProviderIcon";
 import { SessionPicker } from "./SessionPicker";
 import { Transcript } from "./Transcript";
@@ -50,6 +51,7 @@ export function PaneButtons({ id }: { id: number }) {
   const count = panesOf(layout).length;
   const empty = useStore((s) => s.space.tabs.filter((t) => t.space === activeTab(s.space).space).length === 1) && "address" in layout && layout.address === null;
   const full = count >= MAX_PANES;
+  const filled = panesOf(layout).some((p) => p.id === id && p.address !== null);
   return (
     <>
       <PaneButton label={w.splitRight} className="hidden @sm:grid" disabled={full} onClick={() => splitFrom(id, "row")}><Columns2 size="0.875rem" /></PaneButton>
@@ -57,7 +59,7 @@ export function PaneButtons({ id }: { id: number }) {
       {count > 1 && (
         <PaneButton label={zoomed ? w.unzoom : w.zoom} onClick={() => toggleZoom(id)}>{zoomed ? <Minimize2 size="0.875rem" /> : <Maximize2 size="0.875rem" />}</PaneButton>
       )}
-      {!empty && <PaneButton label={w.closePane} onClick={() => removePane(id)}><X size="0.9375rem" /></PaneButton>}
+      {!empty && <PaneButton label={filled ? w.closePaneAbout : w.closePane} onClick={() => removePane(id)}><X size="0.9375rem" /></PaneButton>}
     </>
   );
 }
@@ -166,6 +168,13 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
             </p>
           </div>
           {tools}
+          <Menu label={w.moreActions} icon={<Ellipsis size="1.125rem" />} end>
+            {(close) => (
+              <MenuItem icon={<CircleX size="1rem" className="text-bad" />} onClick={() => (close(), end([address], closeTerminal))}>
+                {w.endOne(providerName(agent))}
+              </MenuItem>
+            )}
+          </Menu>
         </header>
       : <header {...dragTerminal(address)} title={terminal.title} className="group/head relative flex h-8 shrink-0 items-center gap-2 px-3.5 text-[0.78125rem] touch:h-12">
           <Grip />

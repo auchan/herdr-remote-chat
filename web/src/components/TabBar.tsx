@@ -1,11 +1,12 @@
-import { PanelLeft, X } from "lucide-react";
+import { EyeOff, PanelLeft, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { dragTab, draggedTab, endDrag, isOurs, terminalOf } from "../lib/drag";
 import { w } from "../lib/i18n";
 import { activeTab, openAddresses, panesOf, type Tab } from "../lib/panes";
-import { frontTab, openInNewTab, placeTab, removeTab, useStore } from "../lib/store";
+import { closeWholeTab, frontTab, hideTab, openInNewTab, placeTab, useStore } from "../lib/store";
 import type { Status } from "../lib/types";
 import { StatusMark } from "./AgentList";
+import { MenuItem, PointMenu } from "./Menu";
 import { NewMenu } from "./NewSession";
 import { ProviderIcon } from "./ProviderIcon";
 import { IconButton } from "./ui";
@@ -31,6 +32,7 @@ function TabItem({ tab, front, only, mark }: {
   const terminals = useStore((s) => s.terminals);
   const item = useRef<HTMLLIElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [menu, setMenu] = useState<[number, number] | null>(null);
   useEffect(() => {
     if (front) item.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [front]);
@@ -55,7 +57,12 @@ function TabItem({ tab, front, only, mark }: {
       }}
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && leave()}
       onDrop={leave}
-      onAuxClick={(e) => e.button === 1 && removeTab(tab.id)}
+      onAuxClick={(e) => e.button === 1 && closeWholeTab(tab.id)}
+      onContextMenu={(e) => {
+        if (!open.length) return;
+        e.preventDefault();
+        setMenu([e.clientX, e.clientY]);
+      }}
       className={`group relative flex h-[2.1875rem] shrink-0 items-center gap-[0.4375rem] rounded-t-[0.5625rem] px-[0.8125rem] text-[0.78125rem] touch:h-11 ${
         front ? "bg-bg font-medium" : "text-muted hover:bg-fill"}`}
     >
@@ -76,12 +83,18 @@ function TabItem({ tab, front, only, mark }: {
         <button
           type="button"
           aria-label={w.closeTab}
-          title={w.closeTab}
-          onClick={() => removeTab(tab.id)}
+          title={lead ? w.closeTabAbout : w.closeTab}
+          onClick={() => closeWholeTab(tab.id)}
           className="-mr-1 grid size-[1.125rem] place-items-center rounded text-faint hover:bg-fill hover:text-fg touch:size-8"
         >
           <X size="0.75rem" />
         </button>
+      )}
+      {menu && (
+        <PointMenu at={menu} onClose={() => setMenu(null)}>
+          <MenuItem icon={<X size="0.875rem" className="text-faint" />} title={w.closeTabAbout} onClick={() => (setMenu(null), closeWholeTab(tab.id))}>{w.closeTab}</MenuItem>
+          <MenuItem icon={<EyeOff size="0.875rem" className="text-faint" />} title={w.hideTabAbout} onClick={() => (setMenu(null), hideTab(tab.id))}>{w.hideTab}</MenuItem>
+        </PointMenu>
       )}
     </li>
   );

@@ -77,6 +77,16 @@ fn events_update_terminals() {
 }
 
 #[test]
+fn a_program_in_a_plain_terminal_is_told_from_its_shell() {
+    let busy = |name: &str| {
+        let shell = json!({"address":"t1","state":"live","cwd":"/w","foreground":{"name":name,"cwd":"/w"}});
+        terminal_from(&shell).unwrap().busy
+    };
+    assert!(busy("node.exe") && !busy("powershell.exe") && !busy("zsh"));
+    assert!(!terminal_from(&record("t1", "codex", "working")).unwrap().busy);
+}
+
+#[test]
 fn done_means_nobody_has_looked_yet() {
     let status = |state: &str, turn: u64, seen: Option<&str>| {
         let mut record = record("t1", "codex", state);

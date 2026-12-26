@@ -9,6 +9,8 @@ export interface Terminal {
   statusKind?: string;
   statusMsg?: string;
   statusMs?: number;
+  /** Without an agent: something other than the shell is running. */
+  busy: boolean;
   /** How often it has stopped working. */
   turn: number;
   /** Nobody has looked since, on any device. */

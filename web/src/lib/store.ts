@@ -57,6 +57,8 @@ interface State {
   /** Room for the list and panes next to each other. */
   wide: boolean;
   space: Workspace;
+  /** Terminals someone wants to end while they are at work, or that didn't end. */
+  ending: { terminals: Terminal[]; hide: () => void; error?: string } | null;
   /** To open once Herdr lists it. */
   opening: string | null;
 }
@@ -78,6 +80,7 @@ let state: State = {
   asText: [],
   wide: wideScreen.matches,
   space: ONE_TAB,
+  ending: null,
   opening: null,
 };
 /** As the terminal itself instead of a chat. */
@@ -300,7 +303,10 @@ function settle() {
 
 export const frontTab = (id: number) => show({ space: selectTab(state.space, id) });
 export const frontSpace = (id: string) => show({ space: selectSpace(state.space, id) });
-export const removeTab = (id: number) => show({ space: closeTab(state.space, id) });
+/** Takes it off this page only: its terminals go on. */
+export const hideTab = (id: number) => show({ space: closeTab(state.space, id) });
+export const closeWholeTab = (id: number) =>
+  end(openAddresses(state.space.tabs.find((t) => t.id === id)!), () => state.space.tabs.some((t) => t.id === id) && hideTab(id));
 /** One that was in front comes back there: others may have been opened on the way. */
 export const placeTab = (id: number, before: number | null, front: boolean) => {
   const space = moveTab(state.space, id, before);
@@ -369,7 +375,35 @@ export function openBeside(address: string) {
   else splitFrom(activeTab(state.space).focused, "row", address);
 }
 
-export const removePane = (id: number) => show({ space: closeIn(state.space, activeTab(state.space), id) });
+export function removePane(id: number) {
+  const tab = activeTab(state.space);
+  const pane = panesOf(tab.layout).find((p) => p.id === id)!;
+  end(pane.address === null ? [] : [pane.address], () => {
+    const now = state.space.tabs.find((t) => t.id === tab.id);
+    if (now && panesOf(now.layout).some((p) => p.id === id && p.address === pane.address)) show({ space: closeIn(state.space, now, id) });
+  });
+}
+
+const atWork = (t: Terminal) => (t.provider ? t.status === "working" || t.status === "blocked" : t.busy && !state.starting[t.address]);
+
+/** Ends terminals as closing does in Herdr, and first hides them here. Asks before it stops any at work. */
+export function end(addresses: string[], hide: () => void) {
+  const terminals = (state.terminals ?? []).filter((t) => addresses.includes(t.address));
+  if (terminals.some(atWork)) set({ ending: { terminals, hide } });
+  else void endNow(terminals, hide);
+}
+
+export const dropEnding = () => set({ ending: null });
+
+export async function endNow(terminals: Terminal[], hide: () => void) {
+  set({ ending: null });
+  hide();
+  const results = await Promise.allSettled(terminals.map((t) => api.end(t.address)));
+  // What Herdr no longer lists has ended all the same.
+  const left = terminals.filter((t, i) => results[i]!.status === "rejected" && state.terminals?.some((now) => now.address === t.address));
+  const failed = results.find((r) => r.status === "rejected");
+  if (left.length && failed) set({ ending: { terminals: left, hide: () => {}, error: failed.reason instanceof Error ? failed.reason.message : String(failed.reason) } });
+}
 export const toggleZoom = (id: number) => showTab({ focused: id, zoomed: !activeTab(state.space).zoomed });
 export const resizePanes = (split: number, ratio: number) =>
   showTab({ layout: resizeSplit(activeTab(state.space).layout, split, ratio) });
