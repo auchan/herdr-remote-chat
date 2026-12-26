@@ -2,17 +2,23 @@
 
 English | [简体中文](README.zh-CN.md)
 
-See and steer the coding agents in herdr-core (`hc`) from your phone. One Rust program with its web page built in; it doesn't need Node to run.
+See and steer the coding agents in Herdr from your **phone** or from **any computer's browser**. One Rust program with its web page built in; it doesn't need Node to run.
 
-- Shows **Claude Code**, **Codex** and **Antigravity** sessions as conversations, with tool calls and code changes you can expand
+![Remote Chat in a browser and on a phone](preview.png)
+
+| All your agents | Answer an approval | As a conversation | As a terminal |
+|:-:|:-:|:-:|:-:|
+| <img src="docs/phone-agents.png" width="200" alt="All your agents"> | <img src="docs/phone-approval.png" width="200" alt="Answer an approval"> | <img src="docs/phone-conversation.png" width="200" alt="As a conversation"> | <img src="docs/phone-terminal.png" width="200" alt="As a terminal"> |
+
+- **Phone and PC:** the same page fits both. On a wide screen, use tabs and split panes, and drag agents into place, to follow several at once
+- **Conversation or terminal:** one button switches an agent between a readable conversation, with tool calls and code changes you can expand, and its live terminal, with colors and images, which you can type into. Choose under Settings > Look which comes first
+- Reads the conversations of **Claude Code**, **Codex** and **Antigravity** on this computer. Agents on other machines, and plain terminals, show the live terminal
 - When an agent waits for an approval, choose the answer on your phone
 - Shows the images you sent and the ones an agent looked at as thumbnails; click one to view it
 - Paste with Ctrl+V, or use the + in the message box, to send images and other files to an agent
 - Switch an agent's model, reasoning effort and permissions in the message box, and see how full its context is
-- For agents on other machines and for plain terminals, shows the live terminal, with colors and images, and lets you type; Settings > Look has a text view that uses less data
-- Shows Herdr's spaces, and starts agents, terminals and new spaces from the page
-- Set theme, zoom and fonts for each device under Settings > Look
-- On a wide screen, use tabs and split panes, and drag agents into place, to follow several at once
+- Shows Herdr's spaces and machines, and starts agents, terminals and new spaces on any of them
+- Set theme, zoom and fonts for each device under Settings > Look, or a text view of terminals that uses less data
 
 The web page is in English or Chinese, following the device's language unless you choose one in Settings; the desktop panel is in English.
 
@@ -36,6 +42,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-mod.ps1 -Bui
 ```sh
 scripts/install-mod.sh --build                                                        # macOS, Linux
 ```
+
+<img src="docs/panel.png" width="640" alt="The Remote Chat panel in Herdr, with a QR code to sign in a phone">
 
 Then open **Remote Chat** once from the command palette. From then on the service starts with Herdr; you can switch that off in the panel. The dot on the **Remote** button in the title bar shows the state of remote access. Click the button to open the panel, or drag it elsewhere. macOS and Linux haven't been fully tested on real machines yet.
 

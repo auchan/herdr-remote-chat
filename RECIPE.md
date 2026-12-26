@@ -1,6 +1,6 @@
 # Remote Chat
 
-See and steer the coding agents in Herdr from a phone. A small **Remote** button in the title bar shows whether phones can connect; clicking it opens a panel that looks like Herdr's own Settings, where you start the service, sign in a phone with a QR code and choose how phones reach this computer. The conversations themselves open in the phone's browser, served by a separate program, `herdr-remote-chat`.
+See and steer the coding agents in Herdr from a phone or any computer's browser. A small **Remote** button in the title bar shows whether other devices can connect; clicking it opens a panel that looks like Herdr's own Settings, where you start the service, sign in a phone with a QR code and choose how phones reach this computer. The agents themselves open in the browser of the phone or PC, each as a conversation or as its live terminal, one button apart. That page is served by a separate program, `herdr-remote-chat`, and is what the picture shows.
 
 ![Remote Chat](preview.png)
 

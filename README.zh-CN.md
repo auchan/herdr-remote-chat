@@ -2,17 +2,23 @@
 
 [English](README.md) | 简体中文
 
-在手机上查看和指挥 herdr-core（`hc`）里的编码 Agent。一个 Rust 程序，内含网页界面，运行时不需要 Node。
+在**手机**或**任何电脑的浏览器**上，查看和指挥 Herdr 里的编码 Agent。一个 Rust 程序，内含网页界面，运行时不需要 Node。
 
-- 把 **Claude Code**、**Codex**、**Antigravity** 的会话显示成对话，工具调用和代码改动可以展开看
+![浏览器和手机上的 Remote Chat](preview.png)
+
+| 查看所有 Agent | 处理确认请求 | 对话模式 | 终端模式 |
+|:-:|:-:|:-:|:-:|
+| <img src="docs/phone-agents.png" width="200" alt="查看所有 Agent"> | <img src="docs/phone-approval.png" width="200" alt="处理确认请求"> | <img src="docs/phone-conversation.png" width="200" alt="对话模式"> | <img src="docs/phone-terminal.png" width="200" alt="终端模式"> |
+
+- **手机和电脑都能用**：同一个网页适配两种屏幕。宽屏上有标签页和分屏，可以把 Agent 拖到想要的位置，同时看几个
+- **对话和终端随时切换**：点一个按钮，就能在对话和实时终端之间切换。对话便于阅读，工具调用和代码改动可以展开；终端带颜色和图片，可以直接输入。默认用哪种，可以在设置的"外观"里选
+- 支持把这台电脑上的 **Claude Code**、**Codex**、**Antigravity** 会话显示成对话；其他机器上的 Agent 和普通终端显示实时终端
 - Agent 等待确认时，直接在手机上选择
 - 你发送的图片和 Agent 查看的图片会显示缩略图，点击可以看大图
 - 用 Ctrl+V 粘贴，或点输入框里的 + 选择图片和其他文件，发给 Agent
 - 在输入框里切换 Agent 的模型、推理等级和权限，查看上下文用量
-- 其他机器上的 Agent 和普通终端，显示带颜色和图片的实时终端，可以直接输入；想省流量，可以在设置的"外观"里改成文字模式
-- 显示 Herdr 的空间（Spaces），可以在网页上启动 Agent、终端和新建空间
-- 设置里的"外观"可以按设备调整主题、缩放和字体
-- 宽屏上有标签页和分屏，可以把 Agent 拖到想要的位置，同时看几个
+- 显示 Herdr 的空间（Spaces）和机器，可以在任意一台上启动 Agent、终端和新建空间
+- 设置里的"外观"可以按设备调整主题、缩放和字体，也可以把终端改成更省流量的文字模式
 
 网页有中英文，默认跟随设备语言，也可以在设置里手动选择；桌面面板目前是英文。
 
@@ -36,6 +42,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-mod.ps1 -Bui
 ```sh
 scripts/install-mod.sh --build                                                        # macOS、Linux
 ```
+
+<img src="docs/panel.png" width="640" alt="Herdr 里的 Remote Chat 面板，显示手机登录用的二维码">
 
 装好后从命令面板打开一次 **Remote Chat**，以后服务会随 Herdr 自动启动，可以在面板里关闭。标题栏里的 **Remote** 按钮用圆点显示远程访问的状态，点它打开面板，也可以拖到别处。macOS 和 Linux 还没有在真机上完整测试过。
 
