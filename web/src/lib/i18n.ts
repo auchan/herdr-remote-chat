@@ -1,4 +1,4 @@
-// The page's words. English unless the device's first language is Chinese.
+// The page's words, in the language chosen in Settings, or else the device's: Chinese if that is its first, English if not.
 
 import type { AccessMode } from "./types";
 
@@ -46,6 +46,7 @@ export const en = {
   unzoom: "Back to all panes",
   closePane: "Close pane",
   resizePanes: "Resize panes",
+  resizeLists: "Resize the lists",
   allOpen: "Every agent is already open",
   tabs: "Tabs",
   newTab: "New tab",
@@ -171,6 +172,9 @@ export const en = {
   connect: "Connect",
   disconnect: "Disconnect",
   general: "General",
+  language: "Language",
+  languageOther: "语言",
+  languageSystem: "System",
   appearance: "Appearance",
   themes: { system: "System", light: "Light", dark: "Dark" },
   look: "Look",
@@ -259,6 +263,7 @@ export const zh: typeof en = {
   unzoom: "显示全部窗格",
   closePane: "关闭窗格",
   resizePanes: "调整窗格大小",
+  resizeLists: "调整两个列表的高度",
   allOpen: "所有 Agent 都已经打开",
   tabs: "标签页",
   newTab: "新标签页",
@@ -381,6 +386,9 @@ export const zh: typeof en = {
   connect: "连接",
   disconnect: "断开",
   general: "通用",
+  language: "语言",
+  languageOther: "Language",
+  languageSystem: "跟随系统",
   appearance: "明暗",
   themes: { system: "跟随系统", light: "浅色", dark: "深色" },
   look: "外观",
@@ -454,8 +462,17 @@ export const zh: typeof en = {
 
 export const wordsFor = (language: string) => (/^zh\b/i.test(language) ? zh : en);
 
-export const locale = navigator.language;
-export const w = wordsFor(locale);
+/** Both change with the setting, so read them while drawing and don't keep a word in a constant. */
+export let locale = navigator.language;
+export let w = wordsFor(locale);
+
+export function setLanguage(language: "system" | "en" | "zh") {
+  const device = navigator.language;
+  // The device's own variant of the language decides how dates look.
+  const own = language === "system" || device.toLowerCase().startsWith(language);
+  locale = own ? device : { en: "en", zh: "zh-CN" }[language];
+  w = wordsFor(locale);
+}
 
 export function describe(code: string | null | undefined, message: string, words = w): string {
   const known = code ? words.errors[code] : undefined;

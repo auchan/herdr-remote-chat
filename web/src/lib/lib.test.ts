@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { parseAnsi, plainText } from "./ansi";
 import { markOf, tidyPath } from "./format";
-import { describe, en, wordsFor, zh } from "./i18n";
+import { describe, en, locale, setLanguage, w, wordsFor, zh } from "./i18n";
 import { isTyping, sequenceOf } from "./live";
 import {
   activeTab, addTab, arrange, closeIn, closePane, closeTab, dropOn, followHerdr, type Layout, layoutOf, moveTab, ONE_TAB, openAddresses, panesOf,
@@ -86,6 +86,15 @@ test("ordinary numbered lists are not menus", () => {
 test("the device's first language picks the words", () => {
   expect(["zh-CN", "zh", "zh-Hant-TW"].map(wordsFor)).toEqual([zh, zh, zh]);
   expect(["en-US", "ja", ""].map(wordsFor)).toEqual([en, en, en]);
+});
+
+test("a chosen language replaces the device's, until it is the system's again", () => {
+  setLanguage("zh");
+  expect([w, locale.slice(0, 2)]).toEqual([zh, "zh"]);
+  setLanguage("en");
+  expect([w, locale.slice(0, 2)]).toEqual([en, "en"]);
+  setLanguage("system");
+  expect(locale).toBe(navigator.language);
 });
 
 test("errors are worded by code, or as the service put them", () => {

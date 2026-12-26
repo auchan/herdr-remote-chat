@@ -178,13 +178,13 @@ function General() {
 }
 
 type SectionId = "look" | "phone" | "connection" | "general";
-const SECTIONS: { id: SectionId; icon: LucideIcon; name: string }[] = [
-  { id: "look", icon: Palette, name: w.look },
+const SECTIONS: { id: SectionId; icon: LucideIcon; name: () => string }[] = [
+  { id: "look", icon: Palette, name: () => w.look },
   ...(isLocal ? [
-    { id: "phone", icon: Smartphone, name: w.phone } as const,
-    { id: "connection", icon: Globe, name: w.connection } as const,
+    { id: "phone", icon: Smartphone, name: () => w.phone } as const,
+    { id: "connection", icon: Globe, name: () => w.connection } as const,
   ] : []),
-  { id: "general", icon: Settings2, name: w.general },
+  { id: "general", icon: Settings2, name: () => w.general },
 ];
 
 export function Settings({ onClose }: { onClose: () => void }) {
@@ -200,7 +200,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
       className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm hover:bg-fill ${section === id ? "bg-fill" : "text-muted"}`}
     >
       <Icon size="0.9375rem" className={section === id ? "text-accent" : "text-faint"} />
-      {name}
+      {name()}
     </button>
   ));
   // One section at a time beside the list; on narrow screens there is no list, so all of them.

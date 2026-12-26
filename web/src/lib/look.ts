@@ -1,9 +1,11 @@
 // How this device shows the page: the web's version of Herdr's Settings > Look.
 
 import { useSyncExternalStore } from "react";
+import { locale, setLanguage } from "./i18n";
 import { type Theme, THEMES } from "./themes";
 
 export interface Look {
+  language: "system" | "en" | "zh";
   appearance: "system" | "light" | "dark";
   dark: string;
   light: string;
@@ -27,7 +29,7 @@ export const touch = matchMedia("(pointer: coarse)");
 const system = matchMedia("(prefers-color-scheme: dark)");
 
 export const DEFAULT_LOOK: Look = {
-  appearance: "system", dark: "graphite", light: "paper",
+  language: "system", appearance: "system", dark: "graphite", light: "paper",
   // Text for a mouse is laid out smaller than for a finger.
   zoom: touch.matches ? 100 : 120,
   font: "", monoFont: "", monoSize: 12, monoWeight: 400, lineHeight: 100, terminal: "live", gaps: 0, sidebar: "rail", marks: "color",
@@ -41,7 +43,7 @@ export function cleanLook(saved: unknown): Look {
   const look: Record<string, unknown> = { ...DEFAULT_LOOK };
   const given = (typeof saved === "object" && saved !== null ? saved : {}) as Record<string, unknown>;
   const allowed: Record<string, unknown[]> = {
-    appearance: ["system", "light", "dark"], gaps: [0, 4, 8, 12], sidebar: ["rail", "hide"], marks: ["color", "letter"], terminal: ["live", "text"],
+    language: ["system", "en", "zh"], appearance: ["system", "light", "dark"], gaps: [0, 4, 8, 12], sidebar: ["rail", "hide"], marks: ["color", "letter"], terminal: ["live", "text"],
     dark: THEMES.filter((t) => !t.light).map((t) => t.name), light: THEMES.filter((t) => t.light).map((t) => t.name),
   };
   for (const [key, values] of Object.entries(allowed)) if (values.includes(given[key])) look[key] = given[key];
@@ -74,6 +76,8 @@ const listeners = new Set<() => void>();
 export const currentLook = () => look;
 export const onLook = (listener: () => void) => (listeners.add(listener), () => void listeners.delete(listener));
 export const useLook = () => useSyncExternalStore(onLook, currentLook);
+/** For what is drawn only when its own data changes. */
+export const useLanguage = () => useSyncExternalStore(onLook, () => look.language);
 
 export function themeOf(l: Look): Theme {
   const dark = l.appearance === "dark" || (l.appearance === "system" && system.matches);
@@ -83,6 +87,8 @@ export function themeOf(l: Look): Theme {
 export function applyLook() {
   const { light, colors } = themeOf(look);
   const root = document.documentElement;
+  setLanguage(look.language);
+  root.lang = locale;
   root.dataset.theme = light ? "light" : "dark";
   for (const [name, color] of Object.entries(colors)) root.style.setProperty(`--${name}`, color);
   root.style.setProperty("--bad", colors.ansi1);

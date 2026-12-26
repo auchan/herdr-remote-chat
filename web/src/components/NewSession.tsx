@@ -1,4 +1,4 @@
-import { ArrowUp, Folder, FolderPlus, LoaderCircle, Plus } from "lucide-react";
+import { ArrowUp, Folder, FolderPlus, Plus } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { providerName } from "../lib/format";
@@ -7,7 +7,7 @@ import { openWhenListed, useStore } from "../lib/store";
 import type { Provider, Space } from "../lib/types";
 import { Menu, MenuItem } from "./Menu";
 import { ProviderIcon } from "./ProviderIcon";
-import { Button, Sheet } from "./ui";
+import { Button, Sheet, Spinner } from "./ui";
 
 const AGENTS: Provider[] = ["claude-code", "codex", "antigravity"];
 
@@ -51,8 +51,6 @@ function useStart(done: () => void) {
   };
   return { starting, error, start };
 }
-
-const Spinner = () => <LoaderCircle size="0.75rem" className="animate-spin" />;
 
 /** What can be started in a space. */
 function Choices({ space, close }: { space: Space; close: () => void }) {

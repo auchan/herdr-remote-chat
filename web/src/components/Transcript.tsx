@@ -1,18 +1,20 @@
-import { ArrowDown, CircleAlert, LoaderCircle } from "lucide-react";
+import { ArrowDown, CircleAlert } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { clock } from "../lib/format";
 import { w } from "../lib/i18n";
+import { useLanguage } from "../lib/look";
 import { type Chat, dismiss, loadEarlier, type Outgoing, sendText } from "../lib/store";
 import { toTurns, type Turn } from "../lib/turns";
 import type { Terminal } from "../lib/types";
 import { Markdown } from "./Markdown";
 import { PictureViewer, Thumbnail } from "./Pictures";
 import { Steps } from "./Steps";
-import { Button } from "./ui";
+import { Button, Spinner } from "./ui";
 
 const bubble = "max-w-[85%] rounded-xl bg-fill px-3.5 py-2 touch:rounded-2xl touch:px-4 touch:py-2.5 break-words whitespace-pre-wrap";
 
 const TurnView = memo(function TurnView({ turn, live }: { turn: Turn; live: boolean }) {
+  useLanguage();
   if (turn.role === "user") {
     return (
       <article className="flex flex-col items-end gap-1" title={clock(turn.timestamp)}>
@@ -136,7 +138,7 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
           {chat.outgoing.map((message) => <OutgoingView key={message.key} address={terminal.address} message={message} />)}
           {working && !busyInSteps && (
             <div className="flex items-center gap-2 text-sm">
-              <LoaderCircle size="0.9375rem" className="animate-spin text-faint" />
+              <Spinner size="0.875rem" className="text-warn" />
               <span className="shimmer truncate">{terminal.statusMsg || w.working}</span>
             </div>
           )}

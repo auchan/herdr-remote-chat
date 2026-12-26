@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronRight, Columns2, LoaderCircle, PanelLeft, Plus, Search, Settings2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, Columns2, Monitor, PanelLeft, Plus, Search, Server, Settings2 } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { dragTerminal } from "../lib/drag";
 import { markOf, projectOf, providerName, timeAgo } from "../lib/format";
 import { w } from "../lib/i18n";
@@ -9,7 +9,7 @@ import { frontSpace, openBeside, openInNewTab, openTerminal, useStore } from "..
 import type { Space, Terminal } from "../lib/types";
 import { NewMenu } from "./NewSession";
 import { ProviderIcon } from "./ProviderIcon";
-import { IconButton } from "./ui";
+import { IconButton, Spinner } from "./ui";
 
 export const needsYou = (t: Terminal) => t.status === "blocked" || t.status === "error";
 
@@ -17,7 +17,7 @@ export function StatusMark({ terminal }: { terminal: Terminal }) {
   const dot = "mx-0.5 block size-[0.4375rem] shrink-0 rounded-full";
   switch (terminal.status) {
     case "working":
-      return <LoaderCircle size="0.75rem" className="shrink-0 animate-spin text-warn" aria-label={w.working} />;
+      return <Spinner className="text-warn" label={w.working} />;
     case "blocked":
       return <span className={`${dot} bg-blocked`} role="img" aria-label={w.waiting} />;
     case "error":
@@ -52,6 +52,7 @@ function Row({ terminal, selected }: { terminal: Terminal; selected: boolean }) 
           </span>
           <span className={`hidden truncate text-[0.8125rem] leading-5 touch:block ${needsYou(terminal) ? "text-blocked" : "text-faint"}`}>{message}</span>
         </span>
+        {address.includes("/") && <span className="max-w-16 shrink-0 truncate text-[0.625rem] text-faint">{address.split("/")[0]}</span>}
         {terminal.statusMs !== undefined && terminal.statusMs > 0 && (
           <span className="shrink-0 text-[0.71875rem] text-faint md:group-hover:invisible md:touch:group-hover:visible">{timeAgo(terminal.statusMs)}</span>
         )}
@@ -98,11 +99,11 @@ function Group({ title, tone = "", count, startOpen = true, children }: {
   );
 }
 
-const SECTIONS: { title: string; tone?: string; has: (t: Terminal) => boolean }[] = [
-  { title: w.needsYou, tone: "text-blocked", has: needsYou },
-  { title: w.done, tone: "text-done", has: (t) => t.status === "done" },
-  { title: w.working, tone: "text-warn", has: (t) => t.status === "working" },
-  { title: w.idle, has: (t) => !needsYou(t) && t.status !== "done" && t.status !== "working" },
+const SECTIONS: { title: () => string; tone?: string; has: (t: Terminal) => boolean }[] = [
+  { title: () => w.needsYou, tone: "text-blocked", has: needsYou },
+  { title: () => w.done, tone: "text-done", has: (t) => t.status === "done" },
+  { title: () => w.working, tone: "text-warn", has: (t) => t.status === "working" },
+  { title: () => w.idle, has: (t) => !needsYou(t) && t.status !== "done" && t.status !== "working" },
 ];
 
 export function useAgents() {
@@ -154,20 +155,107 @@ function SpaceRow({ space, index, selected, onClick }: { space: Space; index: nu
   );
 }
 
-function SpaceList({ spaces, current, onPick, onNew }: { spaces: Space[]; current: string | null; onPick: (id: string) => void; onNew: () => void }) {
-  const machines = [...new Set(spaces.map((s) => s.machine))];
+function Machine({ name, searching, children }: { name: string | null; searching: boolean; children: ReactNode }) {
+  const key = `folded:${name ?? ""}`;
+  const [saved, setFolded] = useState(() => localStorage.getItem(key) !== null);
+  const folded = saved && !searching;
+  const fold = () => {
+    if (saved) localStorage.removeItem(key);
+    else localStorage.setItem(key, "1");
+    setFolded(!saved);
+  };
+  const Icon = name ? Server : Monitor;
+  const Chevron = folded ? ChevronRight : ChevronDown;
   return (
-    <section className="pb-2">
-      <Heading action={<IconButton label={w.newSpace} className="size-6! rounded-md! touch:size-10!" onClick={onNew}><Plus size="0.875rem" /></IconButton>}>{w.spaces}</Heading>
-      {machines.map((machine) => (
-        <div key={machine}>
-          {machines.length > 1 && <h3 className="flex h-[1.625rem] items-center px-2 text-[0.6875rem] text-faint touch:text-[0.8125rem]">{machine ?? w.thisComputer}</h3>}
-          <ul>
-            {spaces.map((s, i) => s.machine === machine && <SpaceRow key={s.id} space={s} index={i} selected={s.id === current} onClick={() => onPick(s.id)} />)}
-          </ul>
-        </div>
-      ))}
+    <div>
+      <h3>
+        <button
+          type="button"
+          aria-expanded={!folded}
+          onClick={fold}
+          className="flex h-[1.625rem] w-full items-center gap-[0.4375rem] rounded-[0.4375rem] px-2 text-[0.6875rem] text-faint hover:bg-fill touch:min-h-11 touch:text-[0.8125rem]"
+        >
+          <Icon size="0.8125rem" strokeWidth={1.5} className="shrink-0" />
+          <span className="truncate">{name ?? w.thisComputer}</span>
+          <Chevron size="0.75rem" className="ml-auto shrink-0" />
+        </button>
+      </h3>
+      {!folded && children}
+    </div>
+  );
+}
+
+function SpaceList({ spaces, searching, current, onPick }: { spaces: Space[]; searching: boolean; current: string | null; onPick: (id: string) => void }) {
+  const machines = [...new Set(spaces.map((s) => s.machine))];
+  return machines.map((machine) => {
+    const list = (
+      <ul key={machine}>
+        {spaces.map((s, i) => s.machine === machine && <SpaceRow key={s.id} space={s} index={i} selected={s.id === current} onClick={() => onPick(s.id)} />)}
+      </ul>
+    );
+    return machines.length > 1 ? <Machine key={machine} name={machine} searching={searching}>{list}</Machine> : list;
+  });
+}
+
+const SHARE = "spaces-share";
+/** The least either list gets, in rem: Herdr's 90 px. */
+const LEAST = 5.625;
+
+/** The spaces above the agents, half each unless moved, like in Herdr. Too little room for two on a phone, where they scroll as one. */
+function Lists({ split, spaces, agents }: { split: boolean; spaces: [ReactNode, ReactNode]; agents: [ReactNode, ReactNode] }) {
+  const [share, setShare] = useState(() => {
+    const saved = Number(localStorage.getItem(SHARE));
+    return saved > 0 && saved < 1 ? saved : 0.5;
+  });
+  const box = useRef<HTMLDivElement>(null);
+  const move = (to: number) => {
+    const least = Math.min(0.5, (LEAST * parseFloat(getComputedStyle(document.documentElement).fontSize)) / box.current!.clientHeight);
+    const next = Math.min(1 - least, Math.max(least, to));
+    localStorage.setItem(SHARE, String(next));
+    setShare(next);
+  };
+  if (!split)
+    return (
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        <section className="pb-2">{spaces}</section>
+        <section className="-mx-2 border-t border-line px-2 pt-1.5">{agents}</section>
+      </div>
+    );
+  const part = ([heading, list]: [ReactNode, ReactNode], grow: number, className = "") => (
+    <section style={{ flexGrow: grow, minHeight: `min(${LEAST}rem, 50%)` }} className="flex basis-0 flex-col">
+      <div className={`shrink-0 px-2 ${className}`}>{heading}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">{list}</div>
     </section>
+  );
+  return (
+    <div ref={box} className="flex min-h-0 flex-1 flex-col">
+      {part(spaces, share)}
+      <div
+        role="separator"
+        tabIndex={0}
+        aria-label={w.resizeLists}
+        aria-orientation="horizontal"
+        aria-valuenow={Math.round(share * 100)}
+        className="relative z-10 h-px shrink-0 cursor-row-resize touch-none bg-line transition-colors after:absolute after:inset-x-0 after:-top-1 after:h-2 hover:bg-accent active:bg-accent touch:after:-top-2.5 touch:after:h-5"
+        onPointerDown={(e) => {
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          const all = box.current!.getBoundingClientRect();
+          move((e.clientY - all.top) / all.height);
+        }}
+        onDoubleClick={() => move(0.5)}
+        onKeyDown={(e) => {
+          const by = { ArrowUp: -0.05, ArrowDown: 0.05 }[e.key];
+          if (!by) return;
+          e.preventDefault();
+          move(share + by);
+        }}
+      />
+      {part(agents, 1 - share, "pt-1.5")}
+    </div>
   );
 }
 
@@ -214,25 +302,34 @@ export function AgentList({ onSettings, onCollapse, onNewSpace }: { onSettings: 
         </label>
         <IconButton label={w.hideList} className="hidden size-[1.625rem]! md:grid touch:size-10!" onClick={onCollapse}><PanelLeft size="0.9375rem" /></IconButton>
       </header>
-      <nav aria-label={w.agents} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {coreError && <p className="mx-2 my-2 text-sm text-bad">{w.coreError(coreError)}</p>}
-        {terminals === null && !coreError && <p className="px-2 py-2 text-sm text-faint">{w.connecting}</p>}
-        {terminals && !coreError && (
-          <SpaceList
-            spaces={foundSpaces}
-            current={wide ? front : filter}
-            onPick={(id) => (wide ? frontSpace(id) : setOnly(id === filter ? null : id))}
-            onNew={onNewSpace}
-          />
-        )}
-        {terminals?.length === 0 && !coreError && <p className="px-2 py-2 text-sm text-muted">{w.noTerminals}</p>}
-        {agents.length > 0 && <Heading>{w.agents}<span className="font-normal">{agents.length}</span></Heading>}
-        {SECTIONS.map(({ title, tone, has }) => {
-          const list = agents.filter(has);
-          return list.length > 0 && <Group key={title} title={title} tone={tone} count={list.length}>{list.map(row)}</Group>;
-        })}
-        {shells.length > 0 && <Group title={w.plainTerminals(shells.length)} startOpen={false}>{shells.map(row)}</Group>}
-        {words.length > 0 && !agents.length && !shells.length && !foundSpaces.length && <p className="px-2 py-2 text-sm text-faint">{w.nothingFound}</p>}
+      <nav aria-label={w.agents} className="flex min-h-0 flex-1 flex-col">
+        {coreError ? <p className="mx-4 my-2 text-sm text-bad">{w.coreError(coreError)}</p>
+        : terminals === null ? <p className="px-4 py-2 text-sm text-faint">{w.connecting}</p>
+        : <Lists
+            split={wide}
+            spaces={[
+              <Heading key="heading" action={<IconButton label={w.newSpace} className="size-6! rounded-md! touch:size-10!" onClick={onNewSpace}><Plus size="0.875rem" /></IconButton>}>{w.spaces}</Heading>,
+              <SpaceList
+                key="list"
+                spaces={foundSpaces}
+                searching={words.length > 0}
+                current={wide ? front : filter}
+                onPick={(id) => (wide ? frontSpace(id) : setOnly(id === filter ? null : id))}
+              />,
+            ]}
+            agents={[
+              <Heading key="heading">{w.agents}{agents.length > 0 && <span className="font-normal">{agents.length}</span>}</Heading>,
+              <div key="list">
+                {terminals.length === 0 && <p className="px-2 py-2 text-sm text-muted">{w.noTerminals}</p>}
+                {SECTIONS.map(({ title, tone, has }, i) => {
+                  const list = agents.filter(has);
+                  return list.length > 0 && <Group key={i} title={title()} tone={tone} count={list.length}>{list.map(row)}</Group>;
+                })}
+                {shells.length > 0 && <Group title={w.plainTerminals(shells.length)} startOpen={false}>{shells.map(row)}</Group>}
+                {words.length > 0 && !agents.length && !shells.length && !foundSpaces.length && <p className="px-2 py-2 text-sm text-faint">{w.nothingFound}</p>}
+              </div>,
+            ]}
+          />}
       </nav>
       <footer className="flex shrink-0 items-center gap-2 border-t border-line py-1 pr-2 pl-4 text-[0.75rem] text-muted touch:pb-[max(0.25rem,env(safe-area-inset-bottom))]">
         <span className={`size-1.5 rounded-full ${online ? "bg-good" : "bg-faint"}`} />

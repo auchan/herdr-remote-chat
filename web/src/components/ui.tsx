@@ -2,6 +2,28 @@ import { X } from "lucide-react";
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef } from "react";
 import { w } from "../lib/i18n";
 
+/** Herdr's: a faint ring with a bright quarter, once around in 0.9 s. */
+export function Spinner({ size = "0.75rem", className = "", label }: { size?: string; className?: string; label?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="3.2"
+      strokeLinecap="round"
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={!label || undefined}
+      className={`shrink-0 animate-[spin_900ms_linear_infinite] ${className}`}
+    >
+      <circle cx="12" cy="12" r="9.4" strokeOpacity="0.24" />
+      <path d="M12 2.6a9.4 9.4 0 0 1 9.4 9.4" />
+    </svg>
+  );
+}
+
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement>;
 
 export function IconButton({ label, className = "", ...props }: ButtonProps & { label: string }) {

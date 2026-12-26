@@ -113,6 +113,9 @@ export function Look() {
     row(title, about, <Segmented label={title} options={options} value={look[field] as Settings[K] & (string | number)} onChange={(v) => changeLook({ [field]: v })} />);
   return (
     <div className="space-y-6">
+      <Group title={w.language}>
+        {choice(w.language, w.languageOther, "language", [["system", w.languageSystem], ["en", "English"], ["zh", "中文"]])}
+      </Group>
       <Group title={w.theme} about={w.lookAbout}>
         {choice(w.appearance, w.appearanceAbout, "appearance", [["system", w.themes.system], ["light", w.themes.light], ["dark", w.themes.dark]])}
         {themes("dark")}

@@ -12,7 +12,7 @@ See and steer the coding agents in herdr-core (`hc`) from your phone. One Rust p
 - Set theme, zoom and fonts for each device under Settings > Look
 - On a wide screen, use tabs and split panes, and drag agents into place, to follow several at once
 
-The web page is in English or Chinese, following the phone's language; the desktop panel is in English.
+The web page is in English or Chinese, following the device's language unless you choose one in Settings; the desktop panel is in English.
 
 ## Getting started
 

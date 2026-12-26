@@ -3,6 +3,7 @@ import { memo, type ReactNode, useEffect, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { w } from "../lib/i18n";
+import { useLanguage } from "../lib/look";
 
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -29,6 +30,7 @@ export function CopyButton({ text }: { text: string }) {
 }
 
 function CodeBlock({ code, language }: { code: string; language: string }) {
+  useLanguage();
   const [html, setHtml] = useState<string | null>(null);
   useEffect(() => {
     if (!language || code.length > 40_000) return;

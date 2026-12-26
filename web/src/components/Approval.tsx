@@ -68,14 +68,14 @@ export function Approval({ terminal, screen: styled, onOpenTerminal }: { termina
   );
 }
 
-const KEYS: [string, string][] = [
+const keys = (): [string, string][] => [
   ["enter", w.enter], ["esc", "Esc"], ["up", "↑"], ["down", "↓"], ["left", "←"], ["right", "→"], ["tab", "Tab"], ["ctrl+c", "Ctrl C"],
 ];
 
 export function KeyRow({ disabled, onPress }: { disabled?: boolean; onPress: (key: string) => void }) {
   return (
     <div className="flex gap-1.5 overflow-x-auto pt-3 pb-1" role="group" aria-label={w.keys}>
-      {KEYS.map(([key, label]) => (
+      {keys().map(([key, label]) => (
         <Button key={key} disabled={disabled} className="min-w-10 shrink-0 px-2.5" onClick={() => onPress(key)}>{label}</Button>
       ))}
     </div>
