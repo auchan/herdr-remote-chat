@@ -83,6 +83,22 @@ function OutgoingView({ address, message }: { address: string; message: Outgoing
   );
 }
 
+/** Between two steps there is often only a moment, so there it waits before it shows: no flicker. */
+function Working({ text, betweenSteps }: { text: string; betweenSteps: boolean }) {
+  const [shown, setShown] = useState(!betweenSteps);
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), 500);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!shown) return null;
+  return (
+    <div className="flex items-center gap-2 text-sm">
+      <Spinner size="0.875rem" className="text-warn" />
+      <span className="shimmer truncate">{text}</span>
+    </div>
+  );
+}
+
 export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat }) {
   const turnsRef = useRef<Turn[]>([]);
   const turns = toTurns(chat.messages, turnsRef.current);
@@ -151,12 +167,7 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
             {turns.map((turn) => <TurnView key={turn.key} turn={turn} live={working && turn === last} />)}
             {chat.outgoing.map((message) => <OutgoingView key={message.key} address={terminal.address} message={message} />)}
           </PictureViewer>
-          {working && !stepRuns && (
-            <div className="flex items-center gap-2 text-sm">
-              <Spinner size="0.875rem" className="text-warn" />
-              <span className="shimmer truncate">{terminal.statusMsg || w.working}</span>
-            </div>
-          )}
+          {working && !stepRuns && <Working text={terminal.statusMsg || w.working} betweenSteps={end?.type === "steps"} />}
         </div>
       </div>
       {away && (
