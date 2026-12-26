@@ -18,6 +18,8 @@ const SIDE = /^\s*[│┃]/;
 const RULE = /^\s*[─━═╭╮╰╯┌┐└┘]{4,}/;
 /** Claude Code sets the command or the change apart with these, within the question. */
 const DASHES = /^\s*[╌┄┈╍┅┉]{4,}\s*$/;
+/** What agents write below a menu about its keys. */
+const FOOTER = /^\s*(press )?(esc|enter|tab|space|(ctrl|shift|alt)[+-]\w+( \w)?|[↑↓←→/]+) to \w/i;
 /** Codex draws no rule, but begins with this. */
 const OPENING = /^\s*(Would you like to |Do you want to approve )/;
 
@@ -62,8 +64,9 @@ export function findPrompt(screen: string): Prompt | null {
       if (line.length - line.trimStart().length < option.indent) return null;
       option.label += ` ${line.trim()}`;
     }
-    // Whose words are those after a gap?
-    if (i + 1 < found.length && lines.slice(last + 1, next).some((line) => open(line).trim() && !RULE.test(line))) return null;
+    // Whose words are those after a gap? Below the menu they may only be about its keys.
+    const after = lines.slice(last + 1, next).map(open).filter((line) => line.trim());
+    if (i + 1 < found.length ? after.some((line) => !RULE.test(line)) : after[0] && !RULE.test(after[0]) && !isFooter(after[0], option.indent)) return null;
   }
 
   const top = found[0]!.line;
@@ -76,14 +79,21 @@ export function findPrompt(screen: string): Prompt | null {
   // Claude Code puts a bar before the command that it sets apart.
   const apart = asked.some((line) => DASHES.test(line));
   const question = asked.filter((line) => !DASHES.test(line)).map((line) => (apart ? line.replace(SIDE, "") : line));
+  const text = dedent(question).join("\n").trim();
+  if (!text) return null;
   return {
-    question: dedent(question).join("\n").trim(),
+    question: text,
     options: found.map((option, i) => ({
       label: option.label,
       keys: [...Array<string>(Math.abs(i - cursor)).fill(i > cursor ? "down" : "up"), "enter"],
     })),
     expect: lines.slice(first, last + 1).filter((line) => line.trim()),
   };
+}
+
+/** Further out than the options' words, or it may be some of them. */
+function isFooter(line: string, indent: number): boolean {
+  return FOOTER.test(line) && line.length - line.trimStart().length < indent;
 }
 
 function dedent(lines: string[]): string[] {

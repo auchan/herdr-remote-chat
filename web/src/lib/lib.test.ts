@@ -103,8 +103,17 @@ test("an option keeps the pipes of its command, or isn't offered", () => {
   expect(findPrompt(end.join("\n"))!.options[1]!.label).toBe("Always allow a |");
   expect(findPrompt([...end, "  grep b"].join("\n"))).toBeNull();
   expect(findPrompt([...end, "", " esc to cancel"].join("\n"))!.options).toHaveLength(2);
+  // Below the last one too, unless it is about the keys.
+  for (const more of ["     cat a | grep b", " cat a", "     esc to cancel"]) expect(findPrompt([...end, "", more].join("\n"))).toBeNull();
+  for (const more of [" tab to amend · ctrl+x r to report unwanted prompt · esc to cancel", "  Press enter to confirm or esc to cancel", "Enter to select · ↑/↓ to navigate · Esc to cancel", "─────\n  more"])
+    expect(findPrompt([...end, "", more].join("\n"))).not.toBeNull();
   // Nor does the question lose any.
   expect(findPrompt("─────\n cat a\n | grep b |\n❯ 1. Yes\n  2. No")!.question).toBe("cat a\n| grep b |");
+});
+
+test("options without a question aren't offered", () => {
+  expect(findPrompt("─────\n❯ 1. Yes\n  2. No")).toBeNull();
+  expect(findPrompt("─────\n\n╌╌╌╌╌\n❯ 1. Yes\n  2. No")).toBeNull();
 });
 
 test("Codex asks without a rule", () => {

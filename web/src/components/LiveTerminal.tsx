@@ -217,14 +217,14 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
         <div ref={host} className="w-max px-[10px] pt-1" />
       </div>
       {state !== "open" && <p role="status" className="pointer-events-none absolute inset-x-0 top-2 text-center text-[0.8125rem] text-faint">{state === "ended" ? w.terminalGone : w.connecting}</p>}
-      {lost > 0 && !sending && (
-        <p role="alert" className="absolute top-3 right-4 max-w-[80%] rounded-md border border-line bg-raised px-2.5 py-1 text-[0.75rem] text-bad shadow-sm">{w.typingLost}</p>
-      )}
-      {sending && (
-        <p role="status" className={`absolute top-3 right-4 flex max-w-[80%] items-center gap-2 rounded-md border border-line bg-raised px-2.5 py-1 text-[0.75rem] shadow-sm ${sending.error ? "text-bad" : "text-muted"}`}>
-          {sending.error ?? <><Spinner className="text-warn" />{w.sendingPicture}</>}
-        </p>
-      )}
+      <div className="pointer-events-none absolute top-3 right-4 flex max-w-[80%] flex-col items-end gap-1.5 text-[0.75rem] *:rounded-md *:border *:border-line *:bg-raised *:px-2.5 *:py-1 *:shadow-sm">
+        {sending && (
+          <p role="status" className={`flex items-center gap-2 ${sending.error ? "text-bad" : "text-muted"}`}>
+            {sending.error ?? <><Spinner className="text-warn" />{w.sendingPicture}</>}
+          </p>
+        )}
+        {lost > 0 && <p role="alert" className="text-bad">{w.typingLost}</p>}
+      </div>
       {state === "open" && foreign && (
         <button
           type="button"
