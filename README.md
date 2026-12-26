@@ -47,7 +47,7 @@ scripts/install-mod.sh --build                                                  
 
 Then open **Remote Chat** once from the command palette. From then on the service starts with Herdr; you can switch that off in the panel. The dot on the **Remote** button in the title bar shows the state of remote access. Click the button to open the panel, or drag it elsewhere. macOS and Linux haven't been fully tested on real machines yet.
 
-Without the source code, the folder `mods/remote-chat/` is all you need: the panel then has an **Install** button that downloads the built program from GitHub Releases, checks it and puts it in `~/.config/herdr-remote-chat/bin/`. This works once the first version is released on GitHub.
+Without the source code, the folder `mods/remote-chat/` is all you need: the panel then has an **Install** button that downloads the built program from GitHub Releases, checks it and puts it in `~/.config/herdr-remote-chat/bin/`.
 
 ## Connecting a phone
 

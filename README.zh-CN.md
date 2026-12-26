@@ -47,7 +47,7 @@ scripts/install-mod.sh --build                                                  
 
 装好后从命令面板打开一次 **Remote Chat**，以后服务会随 Herdr 自动启动，可以在面板里关闭。标题栏里的 **Remote** 按钮用圆点显示远程访问的状态，点它打开面板，也可以拖到别处。macOS 和 Linux 还没有在真机上完整测试过。
 
-不从源码安装时，只需要 `mods/remote-chat/` 这个文件夹：面板里会出现 **Install** 按钮，从 GitHub Releases 下载编译好的程序，校验后放到 `~/.config/herdr-remote-chat/bin/`。这要等 GitHub 上发布了第一个版本后才能用。
+不从源码安装时，只需要 `mods/remote-chat/` 这个文件夹：面板里会出现 **Install** 按钮，从 GitHub Releases 下载编译好的程序，校验后放到 `~/.config/herdr-remote-chat/bin/`。
 
 ## 用手机连接
 
