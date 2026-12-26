@@ -363,7 +363,8 @@ fn a_terminal_keeps_its_size_while_someone_else_has_it_open() {
     // Open on the desktop: neither watching, typing nor turning the phone changes it.
     let mut shared = opened();
     shared.changed((109, 56));
-    assert_eq!(shared.window((90, 20)), None);
+    shared.fits = Some((90, 20));
+    assert_eq!(shared.follow_window(), None);
     assert_eq!(shared.before_typing(), Some((109, 56)));
     assert_eq!(shared.before_typing(), None);
     shared.changed((120, 56));
@@ -372,9 +373,22 @@ fn a_terminal_keeps_its_size_while_someone_else_has_it_open() {
     let mut alone = opened();
     alone.changed((50, 30));
     assert_eq!(alone.before_typing(), None);
-    assert_eq!(alone.window((90, 20)), Some((90, 20)));
+    alone.fits = Some((90, 20));
+    assert_eq!(alone.follow_window(), Some((90, 20)));
     alone.changed((90, 20));
     assert!(alone.ours);
+    // Fitted on opening: a window measured again meanwhile still counts.
+    let mut fitted = Sizing { fitting: true, ..opened() };
+    fitted.changed((109, 56));
+    fitted.fits = Some((51, 30));
+    assert_eq!(fitted.follow_window(), Some((51, 30)));
+    fitted.changed((50, 30));
+    fitted.changed((51, 30));
+    assert!(fitted.ours && !fitted.fitting);
+    // Until someone types on the desktop.
+    fitted.changed((109, 56));
+    fitted.fits = Some((60, 30));
+    assert_eq!(fitted.follow_window(), None);
 }
 
 #[test]

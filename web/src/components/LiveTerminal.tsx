@@ -132,25 +132,33 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
     place.addEventListener("paste", paste, true);
     term.onData((data) => isTyping(data) && live.current?.link?.type(data));
 
+    /** A cell at the chosen size. Measured only there: rounded to whole pixels, others would give another number of columns each time. */
+    let cell: { width: number; height: number; of: string } | null = null;
     /** Tells the service what would fit at the chosen size, and shows what there is as large as it can. */
     const layOut = (passes = 3) => {
       const { width, height } = box.current!.getBoundingClientRect();
-      const cell = term.dimensions?.css.cell;
-      if (!cell?.width || width < 40 || height < 40) return;
+      const drawn = term.dimensions?.css.cell;
+      if (!drawn?.width || width < 40 || height < 40) return;
       const { monoSize, zoom } = latest.current;
-      const wanted = (monoSize * zoom) / 100;
+      const wanted = Math.round((monoSize * zoom) / 20) / 5;
       const now = term.options.fontSize!;
-      const [w1, h1] = [cell.width / now, cell.height / now];
+      const again = (size: number) => {
+        term.options.fontSize = size;
+        requestAnimationFrame(() => live.current?.term === term && layOut(passes - 1));
+      };
+      const { fontFamily, fontWeight, lineHeight } = term.options;
+      const of = [wanted, fontFamily, fontWeight, lineHeight, devicePixelRatio].join();
+      if (cell?.of !== of) {
+        if (now !== wanted && passes) return again(wanted);
+        cell = { width: drawn.width, height: drawn.height, of };
+      }
       const [room, tall] = [width - 2 * PAD, height - PAD];
-      const fits: [number, number] = [Math.max(20, Math.floor(room / (w1 * wanted))), Math.max(5, Math.floor(tall / (h1 * wanted)))];
+      const fits: [number, number] = [Math.max(20, Math.floor(room / cell.width)), Math.max(5, Math.floor(tall / cell.height))];
       live.current?.link?.size(...fits);
       setForeign(term.cols !== fits[0] || term.rows !== fits[1]);
-      const size = Math.max(MIN_FONT, Math.min(wanted, room / (term.cols * w1), tall / (term.rows * h1)));
-      const next = Math.floor(size * 5) / 5;
-      if (next === now || !passes) return;
-      term.options.fontSize = next;
-      // Cells are rounded to whole pixels, so measure again.
-      requestAnimationFrame(() => live.current?.term === term && layOut(passes - 1));
+      const share = Math.min(room / (term.cols * drawn.width), tall / (term.rows * drawn.height));
+      const next = term.cols <= fits[0] && term.rows <= fits[1] ? wanted : Math.max(MIN_FONT, Math.min(wanted, Math.floor(now * share * 5) / 5));
+      if (next !== now && passes) again(next);
     };
     live.current = { term, link: null, layOut };
     const watcher = new ResizeObserver(() => requestAnimationFrame(() => layOut()));

@@ -14,6 +14,8 @@ const TRIES = 3;
 export class LiveConnection {
   private socket: WebSocket | null = null;
   private fits: [number, number] | null = null;
+  /** Fit the terminal on connecting: the person just came to it, or it fitted when the connection broke. */
+  private fitting = true;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private failures = 0;
   private stopped = false;
@@ -27,8 +29,10 @@ export class LiveConnection {
   /** A hidden page would only drain the battery. */
   private visible = () => {
     if (this.stopped) return;
-    if (document.hidden) this.drop();
-    else if (!this.socket) this.open();
+    if (document.hidden) {
+      this.drop();
+      this.fitting = true;
+    } else if (!this.socket) this.open();
   };
 
   private open() {
@@ -40,7 +44,10 @@ export class LiveConnection {
     this.socket = socket;
     socket.binaryType = "arraybuffer";
     let first = true;
-    socket.onopen = () => this.fits && this.say({ size: this.fits });
+    socket.onopen = () => {
+      if (this.fitting) this.say("fit");
+      if (this.fits) this.say({ size: this.fits });
+    };
     socket.onmessage = ({ data }) => {
       if (typeof data === "string") {
         const { closed } = JSON.parse(data) as { closed?: string; error?: string };
@@ -54,7 +61,10 @@ export class LiveConnection {
       const body = bytes.subarray(1);
       if (bytes[0] === SIZE) {
         const view = new DataView(body.buffer, body.byteOffset);
-        this.events.onSize(view.getUint16(0, true), view.getUint16(2, true));
+        const [cols, rows] = [view.getUint16(0, true), view.getUint16(2, true)];
+        // Another size means that someone elsewhere took over: a broken connection is no reason to take it back.
+        this.fitting = cols === this.fits?.[0] && rows === this.fits[1];
+        this.events.onSize(cols, rows);
       } else if (bytes[0] === OUTPUT) {
         this.events.onOutput(body, first, () => this.socket === socket && this.say({ ack: body.length }));
         if (first) this.events.onState("open");

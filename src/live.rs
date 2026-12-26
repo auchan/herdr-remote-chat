@@ -153,7 +153,7 @@ enum Say {
     Ack(u32),
     /// What fits the page's window.
     Size(u16, u16),
-    /// Give the terminal that size, whoever else has it open.
+    /// Give the terminal that size, whoever else has it open. Before any size: from the start.
     Fit,
 }
 
@@ -168,6 +168,8 @@ pub struct Sizing {
     pub told: Option<Size>,
     /// The terminal follows us: nobody else has it open, or the person asked for it.
     pub ours: bool,
+    /// The person asked for the page's size, and the terminal doesn't have it yet.
+    pub fitting: bool,
 }
 
 impl Sizing {
@@ -175,18 +177,18 @@ impl Sizing {
     pub fn changed(&mut self, size: Size) {
         self.now = Some(size);
         self.ours = self.told == Some(size) && self.fits == Some(size);
+        self.fitting &= self.told != Some(size);
     }
 
     /// Before typing, which makes ours the size that counts.
     pub fn before_typing(&mut self) -> Option<Size> {
-        let keep = if self.ours { self.fits } else { self.now };
+        let keep = if self.ours || self.fitting { self.fits } else { self.now };
         self.tell(keep)
     }
 
-    /// The page's window changed.
-    pub fn window(&mut self, size: Size) -> Option<Size> {
-        self.fits = Some(size);
-        if self.ours { self.tell(Some(size)) } else { None }
+    /// The page's window changed, perhaps before there was a stream to tell it to.
+    pub fn follow_window(&mut self) -> Option<Size> {
+        if self.ours || self.fitting { self.tell(self.fits) } else { None }
     }
 
     fn tell(&mut self, size: Option<Size>) -> Option<Size> {
@@ -261,6 +263,9 @@ async fn follow(
                         if let Some(size) = sizing.now {
                             sizing.changed(size);
                         }
+                        if let Some(size) = sizing.follow_window() {
+                            core.send(opened as u32, RESIZE, &size_bytes(size)).await?;
+                        }
                     }
                 } else if typing == Some(channel) {
                     // The same output again.
@@ -292,21 +297,27 @@ async fn follow(
                         core.send(channel, CREDIT, &count.to_le_bytes()).await?;
                     },
                     Ok(Say::Size(cols, rows)) if cols > 0 && rows > 0 => {
-                        if let (Some(size), Some(channel)) = (sizing.window((cols, rows)), typing) {
+                        sizing.fits = Some((cols, rows));
+                        if let Some(channel) = typing
+                            && let Some(size) = sizing.follow_window()
+                        {
                             core.send(channel, RESIZE, &size_bytes(size)).await?;
                         }
                         if !asked_to_type {
                             asked_to_type = true;
                             sizing.told = sizing.fits;
                             // `resumed` leaves the size to the viewers there are.
-                            core.attach(TYPE, json!({"cols": cols, "rows": rows, "resumed": true}), address).await?;
+                            core.attach(TYPE, json!({"cols": cols, "rows": rows, "resumed": !sizing.fitting}), address).await?;
                         }
                     }
-                    Ok(Say::Fit) => if let (Some((cols, rows)), Some(channel)) = (sizing.fits, typing.take()) {
-                        core.send(channel, CLOSE, &[]).await?;
-                        sizing.told = sizing.fits;
-                        core.attach(TYPE, json!({"cols": cols, "rows": rows}), address).await?;
-                    },
+                    Ok(Say::Fit) => {
+                        sizing.fitting = true;
+                        if let (Some((cols, rows)), Some(channel)) = (sizing.fits, typing.take()) {
+                            core.send(channel, CLOSE, &[]).await?;
+                            sizing.told = sizing.fits;
+                            core.attach(TYPE, json!({"cols": cols, "rows": rows}), address).await?;
+                        }
+                    }
                     _ => {}
                 },
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return Ok(()),
