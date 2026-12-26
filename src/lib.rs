@@ -3,6 +3,7 @@ pub mod app;
 pub mod assets;
 pub mod auth;
 pub mod config;
+pub mod controls;
 pub mod hc;
 pub mod launch;
 pub mod live;

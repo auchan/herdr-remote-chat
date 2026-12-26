@@ -8,6 +8,7 @@ pub mod claude;
 pub mod codex;
 pub mod tool;
 
+use crate::controls::Settings;
 use crate::pictures;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -125,6 +126,8 @@ impl ChatMessage {
 
 #[derive(Debug, Default)]
 pub struct Transcript {
+    /// What the agent last ran with.
+    pub settings: Settings,
     messages: Vec<ChatMessage>,
     /// Goes into the ids of its pictures.
     log: String,

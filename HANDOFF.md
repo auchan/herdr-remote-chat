@@ -48,6 +48,15 @@ Herdr 装别人的插件时只复制 `mods/<名字>/`，不会运行安装脚本
 - 每种日志里，`pictures()` 列出的顺序必须和解析消息时的计数一致。
 - Claude Code 工作途中用户发的消息记在 `attachment` / `queued_command` 里，不是普通的 `user` 记录。
 
+## 模型、推理等级、权限、上下文
+
+- 在 `src/controls.rs`。读：会话日志加上终端画面底部的状态栏。改：像人一样操作 Agent 自己的菜单（`/model`、`/effort`、`/permissions`、Shift+Tab），改完再读一次确认。菜单的样子以 Claude Code 2.1.358、Codex 0.179.0、Antigravity 1.6.4 为准，它们改版后先查这里；测试里有各家菜单的样本。
+- Claude Code 和 Codex 用"仅本次会话"，不动用户的默认设置；Antigravity 没有这个选项，会存成它的默认值。
+- 只在 Agent 空闲时操作，每个终端一把锁，结束或出错都会关掉菜单。`hc send` 会等桌面上没写完的草稿；它对斜杠命令会空等 5 秒，所以菜单一出现就不再等它。
+- 对话有内容时，Claude Code 换模型会提醒要重读全部历史；返回 `unsure`，网页问过用户后带 `sure` 再发一次。
+- 模型列表从菜单读，缓存 30 分钟。上下文总容量：Codex 在日志里；另外两个用 `/context` 问，存在 `windows.json`。Claude Code 的状态栏里有百分比时直接用。
+- 其他文件走 `POST /api/files`，发送时把路径附在文字后面。`hc put` 会把文件名里的中文换成下划线。
+
 ## 终端画面
 
 - 默认是完整终端：`GET /api/terminal` 是 WebSocket，`src/live.rs` 用 `hc connect` 的 framed 模式接上终端，把程序的原始输出转给网页里的 xterm.js。"文字"模式仍走长轮询，内容是 herdr-core 首帧里的文字和颜色码。WebSocket 连试三次都不通，会自动改用文字模式。

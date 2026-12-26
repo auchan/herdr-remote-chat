@@ -24,6 +24,7 @@ pub fn find_program(name: &str, fallbacks: &[&str]) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+#[derive(Debug)]
 pub struct Failure {
     pub code: Option<i32>,
     pub message: String,

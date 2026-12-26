@@ -1,5 +1,5 @@
 import { describe, w } from "./i18n";
-import type { AccessSettings, AccessStatus, Message, Position, Provider, SessionSummary, SyncUpdate } from "./types";
+import type { AccessSettings, AccessStatus, Choice, Controls, Message, Position, Provider, SessionSummary, SyncUpdate } from "./types";
 
 /** `unauthorized`: log in to the bridge. `gateway`: the login in front of it (Cloudflare Access) expired. */
 export class ApiError extends Error {
@@ -55,6 +55,13 @@ export const api = {
   putPicture: (address: string, picture: Blob) => post<{ path: string }>(`/api/pictures?${new URLSearchParams({ address })}`, picture),
   keys: (address: string, keys: string[], expect: string[] = []) => post("/api/keys", { address, keys, expect }),
   seen: (address: string, turn: number) => post("/api/seen", { address, turn }),
+  putFile: (address: string, file: File) =>
+    post<{ path: string }>(`/api/files?${new URLSearchParams({ address, name: file.name })}`, new Blob([file], { type: "application/octet-stream" })),
+  controls: (address: string) => get<Controls>("/api/controls", { address }),
+  choices: (address: string, of: "model" | "effort") => get<Choice[]>("/api/controls/choices", { address, of }),
+  control: (address: string, set: "model" | "effort" | "mode", to: string, sure = false) =>
+    post<Controls>("/api/controls", { address, set, to, sure }),
+  contextWindow: (address: string) => post<Controls>("/api/controls/window", { address }),
   interrupt: (address: string) => post("/api/interrupt", { address }),
   agents: (machine: string | null) => get<{ installed: Provider[] }>("/api/agents", machine ? { machine } : {}),
   folders: (path: string) => get<{ path: string; parent: string | null; folders: string[] }>("/api/folders", { path }),

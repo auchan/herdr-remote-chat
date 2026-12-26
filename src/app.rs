@@ -1,6 +1,7 @@
 use crate::access::Access;
 use crate::auth::Pairing;
 use crate::config::{Config, write_private};
+use crate::controls::{self, Choice, Settings};
 use crate::hc::{Snapshot, Terminal};
 use crate::parsers::{Provider, SessionReader};
 use crate::sessions::{self, MatchKind, SessionBinding, SessionMatch, TerminalFacts};
@@ -28,6 +29,11 @@ pub struct App {
     bindings: Mutex<HashMap<String, SessionBinding>>,
     matches: Mutex<HashMap<String, CachedMatch>>,
     readers: Mutex<HashMap<PathBuf, (SharedReader, Instant)>>,
+    /// Working an agent's menus takes several steps that nobody else may come between.
+    hands: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    pub choices: Mutex<HashMap<String, (Instant, Vec<Choice>)>>,
+    /// Context windows by model, as the agents gave them.
+    windows: Mutex<HashMap<String, u64>>,
 }
 
 struct CachedMatch {
@@ -36,13 +42,14 @@ struct CachedMatch {
     found: Option<SessionMatch>,
 }
 
+fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    std::fs::read(path).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default()
+}
+
 impl App {
     pub fn new(token: String, port: u16, home: PathBuf, data_dir: &Path, config: Config) -> Arc<Self> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_millis() as u64);
-        let bindings = std::fs::read(data_dir.join("bindings.json"))
-            .ok()
-            .and_then(|raw| serde_json::from_slice(&raw).ok())
-            .unwrap_or_default();
+        let bindings = read_json(&data_dir.join("bindings.json"));
         Arc::new(Self {
             token,
             port,
@@ -57,6 +64,9 @@ impl App {
             bindings: Mutex::new(bindings),
             matches: Mutex::default(),
             readers: Mutex::default(),
+            hands: Mutex::default(),
+            choices: Mutex::default(),
+            windows: Mutex::new(read_json(&data_dir.join("windows.json"))),
         })
     }
 
@@ -95,6 +105,29 @@ impl App {
         let cached = CachedMatch { at: Instant::now(), pid: terminal.pid, found: found.clone() };
         self.matches.lock().unwrap().insert(terminal.address.clone(), cached);
         found
+    }
+
+    /// What an agent runs with, given its screen. Blocking, like [`Self::session_of`].
+    pub fn settings_of(&self, terminal: &Terminal, provider: Provider, screen: &str) -> Settings {
+        let log = self.session_of(terminal).and_then(|s| self.reader(&s).ok());
+        let mut log = log.map(|r| r.lock().unwrap().transcript().settings.clone()).unwrap_or_default();
+        let seen = controls::on_screen(provider, screen);
+        if log.window.is_none() {
+            let model = controls::merged(provider, log.clone(), seen.clone()).model;
+            log.window = model.and_then(|m| self.windows.lock().unwrap().get(&m).copied());
+        }
+        controls::merged(provider, log, seen)
+    }
+
+    pub async fn hand(&self, address: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let hand = self.hands.lock().unwrap().entry(address.to_string()).or_default().clone();
+        hand.lock_owned().await
+    }
+
+    pub fn learn_window(&self, model: &str, size: u64) -> std::io::Result<()> {
+        let mut windows = self.windows.lock().unwrap();
+        windows.insert(model.to_string(), size);
+        write_private(&self.data_dir.join("windows.json"), &serde_json::to_vec_pretty(&*windows)?)
     }
 
     /// The reader for a log, caught up with the file. Blocking.

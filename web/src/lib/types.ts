@@ -56,6 +56,23 @@ export interface Message {
   timestamp?: string;
 }
 
+/** What an agent runs with. */
+export interface Controls {
+  model: string | null;
+  effort: string | null;
+  /** ask, edits, auto, plan, full or read. */
+  mode: string | null;
+  /** Tokens in the context. */
+  used: number | null;
+  window: number | null;
+  percent: number | null;
+}
+
+export interface Choice {
+  name: string;
+  about: string;
+}
+
 export type AccessMode = "off" | "quick" | "named" | "tailscale";
 
 export interface AccessStatus {

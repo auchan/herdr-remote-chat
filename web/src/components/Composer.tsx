@@ -1,17 +1,20 @@
-import { ArrowUp, CircleAlert, ImagePlus, Square, X } from "lucide-react";
+import { ArrowUp, CircleAlert, FileText, Plus, Square, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { providerName } from "../lib/format";
 import { w } from "../lib/i18n";
 import { type SentPicture, sendText } from "../lib/store";
 import type { Terminal } from "../lib/types";
-import { pastedPictures, upload } from "../lib/upload";
+import { isPicture, pastedFiles, upload, uploadFile } from "../lib/upload";
+import { ContextMenu, ModelMenu, ModeMenu, useControls } from "./Controls";
 import { PictureViewer, Thumbnail } from "./Pictures";
 import { Spinner } from "./ui";
 
 /** Without a path it is on its way, or failed. */
 interface Attached {
   url: string;
+  /** Of a file that is not a picture. */
+  name?: string;
   path?: string;
   error?: string;
 }
@@ -30,6 +33,7 @@ export function Composer({ terminal }: { terminal: Terminal }) {
   const picker = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const working = terminal.status === "working";
+  const [now, learn] = useControls(terminal);
 
   const change = (value: string) => {
     drafts.set(address, value);
@@ -44,15 +48,17 @@ export function Composer({ terminal }: { terminal: Terminal }) {
     for (const file of files) {
       const url = URL.createObjectURL(file);
       const now = (patch: Partial<Attached>) => changePictures((all) => all.map((p) => (p.url === url ? { ...p, ...patch } : p)));
-      changePictures((all) => [...all, { url }]);
-      upload(address, file).then((path) => now({ path }), (e: Error) => now({ error: e.message }));
+      const name = isPicture(file) ? undefined : file.name;
+      changePictures((all) => [...all, { url, name }]);
+      (name === undefined ? upload : uploadFile)(address, file).then((path) => now({ path }), (e: Error) => now({ error: e.message }));
     }
   };
   const detach = (url: string) => {
     URL.revokeObjectURL(url);
     changePictures((all) => all.filter((p) => p.url !== url));
   };
-  const ready = pictures.filter((p): p is SentPicture => p.path !== undefined);
+  const ready = pictures.filter((p): p is SentPicture & Attached => p.path !== undefined);
+  const shown = pictures.filter((p) => p.name === undefined);
   const sendable = ready.length === pictures.length && (text.trim() !== "" || ready.length > 0);
 
   useLayoutEffect(() => {
@@ -62,11 +68,14 @@ export function Composer({ terminal }: { terminal: Terminal }) {
   }, [text]);
 
   const submit = () => {
-    const value = text.trim();
     if (!sendable) return;
+    // Agents open other files by their path.
+    const files = ready.filter((p) => p.name !== undefined);
+    const value = [text.trim(), files.map((f) => f.path).join("\n")].filter(Boolean).join("\n\n");
+    files.forEach((f) => URL.revokeObjectURL(f.url));
     change("");
     changePictures(() => []);
-    void sendText(address, value, ready);
+    void sendText(address, value, ready.filter((p) => p.name === undefined));
   };
   const stop = async () => {
     setStopping(true);
@@ -80,17 +89,70 @@ export function Composer({ terminal }: { terminal: Terminal }) {
     }
   };
 
+  const input = (
+      <textarea
+        ref={area}
+        rows={1}
+        value={text}
+        enterKeyHint={touch.matches ? "enter" : "send"}
+        aria-label={w.message}
+        placeholder={terminal.provider ? (working ? w.queue : w.messageTo(providerName(terminal.provider))) : w.typeCommand}
+        className="max-h-50 min-h-8 w-full min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:overflow-hidden placeholder:whitespace-nowrap placeholder:text-faint touch:min-h-11 touch:px-2.5 touch:text-base touch:py-2.5"
+        onChange={(e) => change(e.target.value)}
+        onPaste={(e) => {
+          const pasted = terminal.provider ? pastedFiles(e.clipboardData) : [];
+          if (!pasted.length) return;
+          e.preventDefault();
+          attach(pasted);
+        }}
+        onKeyDown={(e) => {
+          // On a phone Enter is the only way to get a new line.
+          if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || touch.matches) return;
+          e.preventDefault();
+          submit();
+        }}
+      />
+  );
+  const buttons = (
+    <>
+      {working && (
+        <button
+          type="button"
+          aria-label={w.stop}
+          title={w.stop}
+          disabled={stopping}
+          onClick={() => void stop()}
+          className="grid size-8 shrink-0 place-items-center rounded-lg bg-fill hover:bg-fill-strong disabled:opacity-40 touch:size-11 touch:rounded-full"
+        >
+          <Square size="0.8125rem" fill="currentColor" />
+        </button>
+      )}
+      {(!working || text.trim() || pictures.length > 0) && (
+        <button
+          type="button"
+          aria-label={w.send}
+          title={w.send}
+          disabled={!sendable}
+          onClick={submit}
+          className="grid size-8 shrink-0 place-items-center rounded-lg bg-fg text-bg disabled:bg-fill-strong disabled:text-faint touch:size-11 touch:rounded-full"
+        >
+          <ArrowUp size="1.0625rem" />
+        </button>
+      )}
+    </>
+  );
+
   return (
     <div className="mx-auto w-full max-w-3xl px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] @xl:px-6 @xl:pb-4">
       {error && <p className="px-2 pb-1.5 text-sm text-bad">{w.stopFailed(error)}</p>}
       <div className="rounded-xl border border-line bg-fill p-1.5 touch:rounded-3xl focus-within:border-faint">
-        {pictures.length > 0 && (
+        {shown.length > 0 && (
           <PictureViewer address={address}>
             <ul className="flex flex-wrap gap-2 p-1.5 touch:px-2.5">
-              {pictures.map(({ url, path, error }, i) => (
+              {shown.map(({ url, path, error }, i) => (
                 <li key={url} title={error} className="relative size-14 touch:size-16">
                   <Thumbnail
-                    pictures={pictures.map((p) => ({ id: p.url, url: p.url }))}
+                    pictures={shown.map((p) => ({ id: p.url, url: p.url }))}
                     index={i}
                     className={`size-full rounded-lg ${error ? "border-bad!" : ""}`}
                     fit={`size-full object-cover ${path ? "" : "opacity-40"}`}
@@ -114,14 +176,29 @@ export function Composer({ terminal }: { terminal: Terminal }) {
             </ul>
           </PictureViewer>
         )}
+        {pictures.some((p) => p.name !== undefined) && (
+          <ul className="flex flex-wrap gap-2 p-1.5 touch:px-2.5">
+            {pictures.map(({ url, name, path, error }) => name !== undefined && (
+              <li key={url} title={error ?? name} className={`flex h-9 max-w-60 items-center gap-2 rounded-lg border bg-raised pl-2.5 text-[0.8125rem] ${error ? "border-bad" : "border-line"}`}>
+                {error ? <CircleAlert size="0.9375rem" className="shrink-0 text-bad" />
+                : path ? <FileText size="0.9375rem" className="shrink-0 text-muted" />
+                : <Spinner size="0.9375rem" label={w.sending} />}
+                <span className="truncate">{name}</span>
+                <button type="button" aria-label={w.removeFile(name)} title={w.removeFile(name)} onClick={() => detach(url)} className="grid h-full w-8 shrink-0 place-items-center text-muted hover:text-fg">
+                  <X size="0.75rem" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         {pictures.some((p) => p.error) && <p role="alert" className="px-2 pb-1 text-[0.8125rem] text-bad">{pictures.find((p) => p.error)!.error}</p>}
-        <div className={`flex items-end gap-1.5 ${terminal.provider ? "" : "pl-2 touch:pl-2.5"}`}>
-          {terminal.provider && (
-            <>
+        {terminal.provider ? (
+          <>
+            {input}
+            <div className="flex items-center gap-1 touch:gap-0">
               <input
                 ref={picker}
                 type="file"
-                accept="image/*"
                 multiple
                 hidden
                 onChange={(e) => {
@@ -131,62 +208,26 @@ export function Composer({ terminal }: { terminal: Terminal }) {
               />
               <button
                 type="button"
-                aria-label={w.addPicture}
-                title={w.addPicture}
+                aria-label={w.addFiles}
+                title={w.addFiles}
                 onClick={() => picker.current!.click()}
-                className="grid size-8 shrink-0 place-items-center rounded-lg text-faint hover:bg-fill hover:text-fg touch:size-11 touch:rounded-full"
+                className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-fill hover:text-fg touch:size-11 touch:rounded-full"
               >
-                <ImagePlus size="1rem" />
+                <Plus size="1.125rem" />
               </button>
-            </>
-          )}
-          <textarea
-            ref={area}
-            rows={1}
-            value={text}
-            enterKeyHint={touch.matches ? "enter" : "send"}
-            aria-label={w.message}
-            placeholder={terminal.provider ? (working ? w.queue : w.messageTo(providerName(terminal.provider))) : w.typeCommand}
-            className="max-h-50 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-sm outline-none placeholder:overflow-hidden placeholder:whitespace-nowrap placeholder:text-faint touch:min-h-11 touch:text-base touch:py-2.5"
-            onChange={(e) => change(e.target.value)}
-            onPaste={(e) => {
-              const pasted = terminal.provider ? pastedPictures(e.clipboardData) : [];
-              if (!pasted.length) return;
-              e.preventDefault();
-              attach(pasted);
-            }}
-            onKeyDown={(e) => {
-              // On a phone Enter is the only way to get a new line.
-              if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || touch.matches) return;
-              e.preventDefault();
-              submit();
-            }}
-          />
-          {working && (
-            <button
-              type="button"
-              aria-label={w.stop}
-              title={w.stop}
-              disabled={stopping}
-              onClick={() => void stop()}
-              className="grid size-8 shrink-0 place-items-center rounded-lg bg-fill hover:bg-fill-strong disabled:opacity-40 touch:size-11 touch:rounded-full"
-            >
-              <Square size="0.8125rem" fill="currentColor" />
-            </button>
-          )}
-          {(!working || text.trim() || pictures.length > 0) && (
-            <button
-              type="button"
-              aria-label={w.send}
-              title={w.send}
-              disabled={!sendable}
-              onClick={submit}
-              className="grid size-8 shrink-0 place-items-center rounded-lg bg-fg text-bg disabled:bg-fill-strong disabled:text-faint touch:size-11 touch:rounded-full"
-            >
-              <ArrowUp size="1.0625rem" />
-            </button>
-          )}
-        </div>
+              {now && <ModeMenu terminal={terminal} now={now} learn={learn} />}
+              <span className="flex-1" />
+              {now && <ModelMenu terminal={terminal} now={now} learn={learn} />}
+              {now && <ContextMenu terminal={terminal} now={now} learn={learn} />}
+              {buttons}
+            </div>
+          </>
+        ) : (
+          <div className="flex items-end gap-1.5">
+            {input}
+            {buttons}
+          </div>
+        )}
       </div>
     </div>
   );

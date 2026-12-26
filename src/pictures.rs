@@ -80,7 +80,11 @@ pub const MAX_SENT: usize = 8 << 20;
 
 /// A file of its own with a picture that was sent here, removed when dropped. The agents go by the
 /// extension.
-pub struct Sent(PathBuf);
+pub struct Sent {
+    path: PathBuf,
+    /// Its own folder, if it has one.
+    folder: Option<PathBuf>,
+}
 
 impl Sent {
     pub fn new(data: &[u8]) -> std::io::Result<Option<Self>> {
@@ -88,18 +92,44 @@ impl Sent {
         let kind = if kind == "jpeg" { "jpg" } else { kind };
         let path = std::env::temp_dir().join(format!("picture-{:016x}.{kind}", rand::random::<u64>()));
         crate::config::write_private(&path, data)?;
-        Ok(Some(Self(path)))
+        Ok(Some(Self { path, folder: None }))
+    }
+
+    /// Any file, keeping its name as far as every system can.
+    pub fn named(name: &str, data: &[u8]) -> std::io::Result<Self> {
+        let folder = std::env::temp_dir().join(format!("file-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir(&folder)?;
+        let sent = Self { path: folder.join(safe_name(name)), folder: Some(folder) };
+        crate::config::write_private(&sent.path, data)?;
+        Ok(sent)
     }
 
     pub fn path(&self) -> &Path {
-        &self.0
+        &self.path
     }
 }
 
 impl Drop for Sent {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(&self.path);
+        if let Some(folder) = &self.folder {
+            let _ = std::fs::remove_dir(folder);
+        }
     }
+}
+
+/// The last part of a name without what Windows, a shell or a paste would trip over.
+pub fn safe_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let plain = |c: char| if c.is_control() || r#"<>:"|?*`$%&;'!"#.contains(c) { '_' } else { c };
+    let kept: Vec<char> = last.chars().map(plain).collect();
+    // Of a long name the end matters, for its extension.
+    let kept: String = kept[kept.len().saturating_sub(100)..].iter().collect();
+    let kept = kept.trim_matches(['.', ' ', '-']);
+    let stem = kept.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let device = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")));
+    if kept.is_empty() || device { format!("file-{kept}") } else { kept.to_string() }
 }
 
 /// Goes by the content: only formats that cannot carry scripts.

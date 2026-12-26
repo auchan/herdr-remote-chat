@@ -39,3 +39,6 @@ export function markOf(color: string | null, index: number): string {
   if (color && /^#[0-9a-f]{3,8}$/i.test(color)) return color;
   return `var(--${color && MARKS.includes(color) ? color : MARKS[index % MARKS.length]})`;
 }
+
+/** 42292 as "42k". */
+export const compact = (n: number) => (n < 1000 ? String(n) : n < 999_500 ? `${Math.round(n / 1000)}k` : `${+(n / 1e6).toFixed(1)}M`);

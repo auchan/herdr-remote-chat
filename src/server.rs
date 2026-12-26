@@ -1,6 +1,7 @@
 use crate::app::App;
 use crate::auth::{self, PAIRING_TTL, constant_time_eq};
 use crate::config::{AccessMode, Config, valid_public_url};
+use crate::controls::{self, Choice, Hand, Settings, Trouble};
 use crate::hc::{self, Terminal, is_valid_address};
 use crate::parsers::Provider;
 use crate::process::Failure;
@@ -20,7 +21,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tower_http::compression::CompressionLayer;
 
@@ -71,6 +72,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/history", get(history))
         .route("/api/image", get(picture))
         .route("/api/pictures", post(put_picture).layer(DefaultBodyLimit::max(pictures::MAX_SENT)))
+        .route("/api/files", post(put_file).layer(DefaultBodyLimit::max(pictures::MAX_SENT)))
         .route("/api/sessions", get(list_sessions))
         .route("/api/bind", post(bind))
         .route("/api/send", post(send))
@@ -78,6 +80,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/terminal", get(live_terminal))
         .route("/api/interrupt", post(interrupt))
         .route("/api/seen", post(seen))
+        .route("/api/controls", get(controls_of).post(set_control))
+        .route("/api/controls/choices", get(choices))
+        .route("/api/controls/window", post(learn_window))
         .route("/api/agents", get(agents))
         .route("/api/folders", get(folders))
         .route("/api/terminals", post(start_terminal))
@@ -217,6 +222,23 @@ async fn put_picture(State(app): Shared, Query(q): Query<Target>, headers: Heade
     }
     let address = terminal(&app, &q.address)?.address;
     let file = blocking(move || pictures::Sent::new(&data)).await??.ok_or_else(unusable)?;
+    Ok(Json(json!({ "path": hc::put(&address, file.path()).await? })))
+}
+
+#[derive(Deserialize)]
+struct Named {
+    address: String,
+    name: String,
+}
+
+/// Any other file, under its own name.
+async fn put_file(State(app): Shared, Query(q): Query<Named>, headers: HeaderMap, data: Bytes) -> Reply {
+    // Like a picture's, not a type that other pages could send here.
+    if headers.get(header::CONTENT_TYPE).is_none_or(|v| v != "application/octet-stream") {
+        return Err(ApiError::bad_request("bad_file", "This file cannot be sent"));
+    }
+    let address = terminal(&app, &q.address)?.address;
+    let file = blocking(move || pictures::Sent::named(&q.name, &data)).await??;
     Ok(Json(json!({ "path": hc::put(&address, file.path()).await? })))
 }
 
@@ -380,6 +402,133 @@ async fn seen(State(app): Shared, Json(body): Json<Seen>) -> Reply {
         hc::mark_seen(&body.address, body.turn).await?;
     }
     Ok(Json(json!({ "ok": true })))
+}
+
+fn agent(app: &App, address: &str) -> Result<(Terminal, Provider), ApiError> {
+    let terminal = terminal(app, address)?;
+    let provider = terminal.provider.as_deref().and_then(Provider::parse);
+    let provider = provider.ok_or_else(|| ApiError::bad_request("no_agent", "There is no agent in this terminal"))?;
+    Ok((terminal, provider))
+}
+
+async fn settings_of(app: &Arc<App>, terminal: Terminal, provider: Provider) -> Result<Settings, ApiError> {
+    let screen = hc::read_screen(&terminal.address, 0).await?;
+    let app = app.clone();
+    blocking(move || app.settings_of(&terminal, provider, &screen)).await
+}
+
+async fn controls_of(State(app): Shared, Query(q): Query<Target>) -> Result<Json<Settings>, ApiError> {
+    let (terminal, provider) = agent(&app, &q.address)?;
+    Ok(Json(settings_of(&app, terminal, provider).await?))
+}
+
+/// Menus only open while an agent waits for a message.
+fn free(app: &App, address: &str) -> Result<(), ApiError> {
+    if ["working", "blocked"].contains(&terminal(app, address)?.status.as_ref()) {
+        return Err(ApiError::new(StatusCode::CONFLICT, "busy", "The agent is busy. Try again when it is done."));
+    }
+    Ok(())
+}
+
+impl From<Trouble> for ApiError {
+    fn from(trouble: Trouble) -> Self {
+        match trouble {
+            Trouble::Hc(failure) => failure.into(),
+            Trouble::Menu => {
+                Self::new(StatusCode::BAD_GATEWAY, "menu", "The agent's menu did not open. Use its terminal.")
+            }
+            Trouble::Unsure => Self::new(
+                StatusCode::CONFLICT,
+                "unsure",
+                "The next answer will be slower and use more tokens: the whole conversation is read again.",
+            ),
+            Trouble::Unavailable => {
+                Self::new(StatusCode::CONFLICT, "unavailable", "The agent does not offer this here.")
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Choices {
+    address: String,
+    of: String,
+}
+
+async fn choices(State(app): Shared, Query(q): Query<Choices>) -> Result<Json<Vec<Choice>>, ApiError> {
+    /// Asking shows on the person's screen, so not each time.
+    const FRESH: Duration = Duration::from_secs(1800);
+
+    let (terminal, provider) = agent(&app, &q.address)?;
+    let model = settings_of(&app, terminal, provider).await?.model.unwrap_or_default();
+    let machine = q.address.split_once('/').map_or("", |(machine, _)| machine);
+    let of_model = q.of == "model";
+    let key = format!("{machine}/{provider:?}/{}", if of_model { "" } else { &model });
+    let known = || app.choices.lock().unwrap().get(&key).filter(|(at, _)| at.elapsed() < FRESH).map(|c| c.1.clone());
+    if let Some(list) = known() {
+        return Ok(Json(list));
+    }
+    let _hands = app.hand(&q.address).await;
+    if let Some(list) = known() {
+        return Ok(Json(list));
+    }
+    free(&app, &q.address)?;
+    let hand = Hand { provider, address: &q.address };
+    let list = if of_model { hand.models().await? } else { hand.efforts().await? };
+    app.choices.lock().unwrap().insert(key, (Instant::now(), list.clone()));
+    Ok(Json(list))
+}
+
+#[derive(Deserialize)]
+struct Control {
+    address: String,
+    /// model, effort or mode.
+    set: String,
+    to: String,
+    #[serde(default)]
+    sure: bool,
+}
+
+async fn set_control(State(app): Shared, Json(body): Json<Control>) -> Result<Json<Settings>, ApiError> {
+    let (terminal, provider) = agent(&app, &body.address)?;
+    if !["model", "effort", "mode"].contains(&body.set.as_str()) {
+        return Err(ApiError::bad_request("bad_control", "There is no such setting"));
+    }
+    // A page that goes away must not leave a menu open.
+    let task = tokio::spawn(async move {
+        let _hands = app.hand(&body.address).await;
+        free(&app, &body.address)?;
+        let now = settings_of(&app, terminal.clone(), provider).await?;
+        Hand { provider, address: &body.address }.set(&body.set, &body.to, &now, body.sure).await?;
+        let started = Instant::now();
+        loop {
+            let now = settings_of(&app, terminal.clone(), provider).await?;
+            let value = match body.set.as_str() {
+                "model" => &now.model,
+                "effort" => &now.effort,
+                _ => &now.mode,
+            };
+            if value.as_deref().is_some_and(|v| controls::same(v, &body.to)) {
+                return Ok(Json(now));
+            }
+            if started.elapsed() > Duration::from_secs(4) {
+                return Err(ApiError::new(StatusCode::BAD_GATEWAY, "unconfirmed", "The agent did not confirm this."));
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    });
+    task.await.map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "failed", e.to_string()))?
+}
+
+async fn learn_window(State(app): Shared, Json(body): Json<Target>) -> Result<Json<Settings>, ApiError> {
+    let (terminal, provider) = agent(&app, &body.address)?;
+    let _hands = app.hand(&body.address).await;
+    free(&app, &body.address)?;
+    let size = Hand { provider, address: &body.address }.window().await?;
+    if let Some(model) = settings_of(&app, terminal.clone(), provider).await?.model {
+        app.learn_window(&model, size)?;
+    }
+    Ok(Json(settings_of(&app, terminal, provider).await?))
 }
 
 #[derive(Deserialize)]

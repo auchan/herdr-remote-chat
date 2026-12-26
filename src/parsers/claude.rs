@@ -2,6 +2,7 @@
 
 use super::tool::describe;
 use super::{ChatMessage, MAX_TEXT, MAX_THINKING, Role, Transcript, clip_text, opt_string, str_at};
+use crate::controls::{Settings, mode_id};
 use crate::pictures::Picture;
 use serde_json::Value;
 
@@ -10,6 +11,7 @@ pub fn apply(out: &mut Transcript, id: u64, record: &Value) {
     if flag("isMeta") || flag("isSidechain") || flag("isCompactSummary") {
         return;
     }
+    note_settings(&mut out.settings, record);
     let timestamp = opt_string(record, "timestamp");
     // Written while the agent was working; other programs' messages come this way too.
     if let Some(queued) = record.get("attachment").filter(|a| str_at(a, "type") == "queued_command") {
@@ -34,6 +36,41 @@ pub fn apply(out: &mut Transcript, id: u64, record: &Value) {
             apply_assistant(out, message, content);
         }
         _ => {}
+    }
+}
+
+fn note_settings(now: &mut Settings, record: &Value) {
+    if let Some(mode) = record.get("permissionMode").and_then(Value::as_str) {
+        now.mode = Some(mode_id(mode).into());
+    }
+    if str_at(record, "subtype") == "compact_boundary" {
+        now.used = None;
+    }
+    // What a command says is a message of its own or not, depending on the command.
+    let message = record.get("message").unwrap_or(record);
+    if str_at(record, "type") == "assistant" {
+        let model = str_at(message, "model");
+        if model.is_empty() || model.starts_with('<') {
+            return;
+        }
+        now.model = Some(model.into());
+        now.effort = opt_string(record, "effort").or(now.effort.take());
+        if let Some(usage) = message.get("usage") {
+            let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+            let used = count("input_tokens") + count("cache_read_input_tokens") + count("cache_creation_input_tokens");
+            now.used = Some(used).filter(|n| *n > 0).or(now.used);
+        }
+        return;
+    }
+    // "Set model to `Sonnet 5.6` for this session only", "Set effort level to high (…"
+    let said = str_at(message, "content").strip_prefix("<local-command-stdout>").unwrap_or("");
+    if let Some(rest) = said.strip_prefix("Set model to ") {
+        let name = rest.split(" for ").next().and_then(|r| r.split(" and ").next()).unwrap_or(rest);
+        let name = name.split(['(', '<']).next().unwrap_or(name).trim().trim_matches('`');
+        now.model = Some(name.into());
+    }
+    if let Some(level) = said.strip_prefix("Set effort level to ").and_then(|r| r.split_whitespace().next()) {
+        now.effort = Some(level.trim_end_matches([':', '.']).into());
     }
 }
 
@@ -128,6 +165,10 @@ pub fn clean_user_text(raw: &str) -> Option<String> {
 
     if let Some(command) = between(text, "<command-name>", "</command-name>") {
         let args = between(text, "<command-args>", "</command-args>").unwrap_or("");
+        // Settings, which show in the message box; most come from there.
+        if args.trim().is_empty() && ["/model", "/effort", "/context"].contains(&command.trim()) {
+            return None;
+        }
         return Some(format!("{} {}", command.trim(), args.trim()).trim().to_string());
     }
     if let Some(command) = between(text, "<bash-input>", "</bash-input>") {

@@ -394,3 +394,60 @@ fn terminals_open_only_for_our_own_page() {
     assert!(from(None) && from(Some("http://127.0.0.1:8787")));
     assert!(!from(Some("http://127.0.0.1:3000")) && !from(Some("https://evil.example")) && !from(Some("null")));
 }
+
+#[test]
+fn settings_come_from_the_foot_of_the_screen() {
+    use herdr_remote_chat::controls::{merged, on_screen, same, window_size};
+    use herdr_remote_chat::parsers::Provider;
+
+    let claude = "● plan mode on\n────\n❯ \n────\n  Opus 5.6 | effort: medium | ctx ●○○○○ 11% | 5h ○ 2% (4h)\n  ⏵⏵ accept edits on (shift+tab to cycle)";
+    let seen = on_screen(Provider::Claude, claude);
+    assert_eq!((seen.mode.as_deref(), seen.percent), (Some("edits"), Some(11)));
+    let log = herdr_remote_chat::controls::Settings { model: Some("claude-opus-5-6".into()), ..Default::default() };
+    assert_eq!(merged(Provider::Claude, log, seen).model.as_deref(), Some("Opus 5.6"));
+
+    let codex = "› Ask Codex to do anything\n\n  GPT-6.3-Astra xhigh · main · Context 47% left · weekly 100% left";
+    let seen = on_screen(Provider::Codex, codex);
+    assert_eq!((seen.model.as_deref(), seen.effort.as_deref()), (Some("GPT-6.3-Astra"), Some("xhigh")));
+    assert_eq!(seen.percent, Some(53));
+
+    let agy = ">\n? for shortcuts          accept-edits · Gemini Helium · medium\n5h ●●●●● 96%";
+    let seen = on_screen(Provider::Antigravity, agy);
+    assert_eq!((seen.model.as_deref(), seen.mode.as_deref()), (Some("Gemini Helium"), Some("edits")));
+
+    assert!(same("gpt-6.1-terra", "GPT-6.1 Terra") && !same("GPT-6-Sol", "GPT-6.1-Sol"));
+    assert_eq!(window_size("Gemini Helium (Medium) · 0/512.0k tokens (0.0%)"), Some(512_000));
+    assert_eq!(window_size("it read 3/4 files, 12 tokens"), None);
+}
+
+#[test]
+fn menus_of_agents_are_read() {
+    use herdr_remote_chat::controls::{menu, rows, scale};
+
+    let claude = "  Select model\n  Your pick is the default.\n    1.  Default (recommended)    Opus 5.6 · For work\n    2.  Opus 5.6                 For complex work\n  ❯ 4.  Sonnet 5.6 ✔             Most efficient\n    ▸   More models\n  enter to save · esc to cancel";
+    let list = rows(menu(claude, "Select model").unwrap());
+    let names: Vec<_> = list.iter().map(|r| (r.name.as_str(), r.cursor)).collect();
+    assert_eq!(names, [("Default", false), ("Opus 5.6", false), ("Sonnet 5.6", true)]);
+    assert_eq!(list[2].about, "Most efficient");
+    // A conversation about it.
+    assert!(menu("Select model\n1. This\n\n❯ \n  auto mode on", "Select model").is_none());
+
+    let agy = "Switch Model\n  Search:\n          ──────\n  Gemini Neon\n> Gemini Helium     (current)\n  Effort  ◂      ●━━━━━◉─────○      ▸\n                low  medium  high\nKeyboard: enter Select  esc Go Back";
+    let list = rows(menu(agy, "Switch Model").unwrap());
+    let names: Vec<_> = list.iter().map(|r| (r.name.as_str(), r.cursor)).collect();
+    assert_eq!(names, [("Gemini Neon", false), ("Gemini Helium", true)]);
+
+    let effort = "Effort\n     ──────────▲───────────────────────────────      Ultracode  off\n     low     medium     high     xhigh      max      tab to toggle\n  esc to cancel";
+    let (steps, at) = scale(menu(effort, "Effort").unwrap()).unwrap();
+    assert_eq!((steps.join(" ").as_str(), at), ("low medium high xhigh max", 1));
+}
+
+#[test]
+fn files_keep_harmless_names() {
+    use herdr_remote_chat::pictures::safe_name;
+    assert_eq!(safe_name("报告 v2.pdf"), "报告 v2.pdf");
+    assert_eq!(safe_name("../../etc/passwd"), "passwd");
+    assert_eq!(safe_name(r"C:\x\a`$(b).txt"), "a__(b).txt");
+    assert_eq!(safe_name("nul.txt"), "file-nul.txt");
+    assert_eq!(safe_name(".."), "file-");
+}

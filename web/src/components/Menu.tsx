@@ -1,10 +1,14 @@
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { IconButton } from "./ui";
 
 /** A button with a menu in the browser's top layer, so that no list cuts it off. */
-export function Menu({ label, icon, className, onOpen, children }: {
+export function Menu({ label, icon, face, end, className, onOpen, children }: {
   label: string;
-  icon: ReactNode;
+  icon?: ReactNode;
+  /** A wider button with this in it, instead of the icon. */
+  face?: ReactNode;
+  /** Lines up with the right edge of the button. */
+  end?: boolean;
   className?: string;
   onOpen?: () => void;
   children: (close: () => void) => ReactNode;
@@ -16,14 +20,34 @@ export function Menu({ label, icon, className, onOpen, children }: {
   const place = () => {
     const el = menu.current!;
     const at = button.current!.getBoundingClientRect();
-    el.style.left = `${Math.max(8, Math.min(at.left, innerWidth - el.offsetWidth - 8))}px`;
+    el.style.left = `${Math.max(8, Math.min(end ? at.right - el.offsetWidth : at.left, innerWidth - el.offsetWidth - 8))}px`;
     const below = at.bottom + 4;
     el.style.top = `${below + el.offsetHeight <= innerHeight - 8 ? below : Math.max(8, at.top - el.offsetHeight - 4)}px`;
   };
+  useEffect(() => {
+    if (!open) return;
+    // Its content may change while it is open.
+    const watch = new ResizeObserver(place);
+    watch.observe(menu.current!);
+    return () => watch.disconnect();
+  });
   return (
     <>
       <span ref={button} className={`shrink-0 ${open ? "opacity-100!" : ""} ${className ?? ""}`}>
-        <IconButton label={label} popoverTarget={id} aria-expanded={open} className="size-7! touch:size-10!">{icon}</IconButton>
+        {face ? (
+          <button
+            type="button"
+            popoverTarget={id}
+            aria-expanded={open}
+            aria-label={label}
+            title={label}
+            className={`flex h-8 max-w-full items-center gap-1.5 rounded-lg px-2 text-[0.8125rem] text-muted hover:bg-fill hover:text-fg touch:h-11 touch:px-1.5 touch:text-sm ${open ? "bg-fill text-fg" : ""}`}
+          >
+            {face}
+          </button>
+        ) : (
+          <IconButton label={label} popoverTarget={id} aria-expanded={open} className="size-7! touch:size-10!">{icon}</IconButton>
+        )}
       </span>
       <div
         ref={menu}
@@ -37,7 +61,7 @@ export function Menu({ label, icon, className, onOpen, children }: {
           // Placed once its content is in.
           requestAnimationFrame(place);
         }}
-        className="fixed inset-auto m-0 w-60 rounded-[0.625rem] border border-line bg-raised p-1 text-fg shadow-xl"
+        className="fixed inset-auto m-0 max-h-[70dvh] w-60 overflow-y-auto rounded-[0.625rem] border border-line bg-raised p-1 text-fg shadow-xl"
       >
         {open && children(() => menu.current?.hidePopover())}
       </div>

@@ -26,6 +26,10 @@ pub fn apply(out: &mut Transcript, id: u64, record: &Value) {
             message.text = clip_text(content.trim(), MAX_TEXT);
             message.thinking = clip_text(str_at(record, "thinking").trim(), MAX_THINKING);
             message.model = opt_string(record, "model");
+            out.settings.model = message.model.clone().or(out.settings.model.take());
+            let count = |key: &str| record.get(key).and_then(Value::as_u64).unwrap_or(0);
+            let used = count("input_tokens") + count("cache_read_tokens");
+            out.settings.used = Some(used).filter(|n| *n > 0).or(out.settings.used);
             let calls = record.get("tool_calls").and_then(Value::as_array);
             for (i, call) in calls.into_iter().flatten().enumerate() {
                 let args = call.get("arguments").or_else(|| call.get("args")).unwrap_or(&Value::Null);

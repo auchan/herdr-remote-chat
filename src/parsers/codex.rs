@@ -2,10 +2,12 @@
 
 use super::tool::describe;
 use super::{ChatMessage, MAX_TEXT, MAX_THINKING, Role, Transcript, clip_text, opt_string, str_at};
+use crate::controls::Settings;
 use crate::pictures::Picture;
 use serde_json::Value;
 
 pub fn apply(out: &mut Transcript, id: u64, record: &Value) {
+    note_settings(&mut out.settings, record);
     if str_at(record, "type") != "response_item" {
         return;
     }
@@ -130,4 +132,30 @@ fn output_text(output: Option<&Value>) -> (String, bool) {
         _ => joined,
     };
     (body, is_error)
+}
+
+fn note_settings(now: &mut Settings, record: &Value) {
+    let Some(payload) = record.get("payload") else { return };
+    let settings = match (str_at(record, "type"), str_at(payload, "type")) {
+        ("turn_context", _) => payload,
+        ("event_msg", "thread_settings_applied") => payload.get("thread_settings").unwrap_or(&Value::Null),
+        ("event_msg", "token_count") => {
+            let count = |path: &str| payload.pointer(path).and_then(Value::as_u64);
+            now.used = count("/info/last_token_usage/total_tokens").or(now.used);
+            now.window = count("/info/model_context_window").or(now.window);
+            return;
+        }
+        _ => return,
+    };
+    now.model = opt_string(settings, "model").or(now.model.take());
+    let effort = opt_string(settings, "effort").or_else(|| opt_string(settings, "reasoning_effort"));
+    now.effort = effort.or(now.effort.take());
+    let mode = match settings.pointer("/active_permission_profile/id").and_then(Value::as_str) {
+        Some(":danger-full-access" | ":full-access") => "full",
+        Some(":read-only") => "read",
+        Some(":workspace") if str_at(settings, "approvals_reviewer") == "user" => "ask",
+        Some(":workspace") => "auto",
+        _ => return,
+    };
+    now.mode = Some(mode.into());
 }
