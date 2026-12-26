@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { ApiError, api } from "./api";
 import { currentLook, onLook } from "./look";
 import {
-  activeTab, closeIn, closeTab, dropOn, focusedPane, followHerdr, MAX_PANES, moveTab, ONE_TAB, openAddresses,
+  activeTab, closeIn, closeTab, dropOn, dropTab, focusedPane, followHerdr, MAX_PANES, moveTab, ONE_TAB, openAddresses,
   panesOf, parseWorkspace, patchTab, resizeSplit, reveal, selectSpace, selectTab, type Side, type Split, splitPane, type Tab,
   toNewTab, type Workspace,
 } from "./panes";
@@ -285,8 +285,12 @@ function settle() {
 export const frontTab = (id: number) => show({ space: selectTab(state.space, id) });
 export const frontSpace = (id: string) => show({ space: selectSpace(state.space, id) });
 export const removeTab = (id: number) => show({ space: closeTab(state.space, id) });
-export const reorderTab = (id: number, target: number) => show({ space: moveTab(state.space, id, target) });
-export const openInNewTab = (address: string) => show({ space: toNewTab(state.space, address) });
+/** One that was in front comes back there: others may have been opened on the way. */
+export const placeTab = (id: number, before: number | null, front: boolean) => {
+  const space = moveTab(state.space, id, before);
+  show({ space: front ? selectTab(space, id) : space });
+};
+export const openInNewTab = (address: string, before: number | null = null) => show({ space: toNewTab(state.space, address, before) });
 
 /** Opens a terminal that was just started, as soon as it is listed. */
 export function openWhenListed(address: string) {
@@ -346,6 +350,8 @@ export const toggleZoom = (id: number) => showTab({ focused: id, zoomed: !active
 export const resizePanes = (split: number, ratio: number) =>
   showTab({ layout: resizeSplit(activeTab(state.space).layout, split, ratio) });
 export const dropTerminal = (address: string, pane: number, side: Side) => show({ space: dropOn(state.space, address, pane, side) });
+
+export const mergeTab = (id: number, pane: number, side: Side) => show({ space: dropTab(state.space, id, pane, side) });
 
 export function setTerminalView(address: string, on: boolean) {
   const others = state.asTerminal.filter((a) => a !== address);

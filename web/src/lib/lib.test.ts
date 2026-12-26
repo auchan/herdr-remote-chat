@@ -4,8 +4,8 @@ import { markOf, tidyPath } from "./format";
 import { describe, en, locale, setLanguage, w, wordsFor, zh } from "./i18n";
 import { isTyping, sequenceOf } from "./live";
 import {
-  activeTab, addTab, arrange, closeIn, closePane, closeTab, dropOn, followHerdr, type Layout, layoutOf, moveTab, ONE_TAB, openAddresses, panesOf,
-  parseWorkspace, resizeSplit, reveal, selectSpace, showIn, splitPane, toNewTab,
+  activeTab, addTab, arrange, closeIn, closePane, closeTab, dropOn, dropTab, followHerdr, type Layout, layoutOf, moveTab, ONE_TAB, openAddresses, panesOf,
+  parseWorkspace, resizeSplit, reveal, selectSpace, selectTab, showIn, splitPane, toNewTab,
 } from "./panes";
 
 const ONE_PANE: Layout = { id: 1, address: null };
@@ -147,9 +147,32 @@ test("tabs close and move", () => {
   const space = toNewTab(toNewTab(reveal(ONE_TAB, "a", ""), "b"), "c");
   expect(closeTab(space, 3).active).toBe(2);
   expect(closeTab(space, 1).active).toBe(3);
-  expect(moveTab(space, 3, 1).tabs.map((t) => t.id)).toEqual([3, 1, 2]);
+  const order = (s: typeof space) => s.tabs.map((t) => t.id);
+  expect(order(moveTab(space, 3, 1))).toEqual([3, 1, 2]);
+  expect(order(moveTab(space, 1, 3))).toEqual([2, 1, 3]);
+  expect(order(moveTab(space, 1, null))).toEqual([2, 3, 1]);
+  expect(moveTab(space, 1, 1)).toBe(space);
   expect(closeIn(space, activeTab(space), 1).tabs).toHaveLength(2);
   expect(closeTab(ONE_TAB, 1)).toEqual(ONE_TAB);
+});
+
+test("tabs go into others, and panes out to a place among the tabs", () => {
+  const shown = (s: typeof ONE_TAB) => s.tabs.map((t) => openAddresses(t).join());
+  const three = toNewTab(toNewTab(reveal(ONE_TAB, "a", ""), "b"), "c");
+  let space = dropTab(three, 1, 1, "left");
+  expect(shown(space)).toEqual(["b", "a,c"]);
+  expect(panesOf(activeTab(space).layout).find((p) => p.id === activeTab(space).focused)!.address).toBe("a");
+  // A tab with splits keeps them, under new ids.
+  space = dropTab(selectTab(space, 2), 3, 1, "bottom");
+  expect(shown(space)).toEqual(["b,a,c"]);
+  expect(parseWorkspace(JSON.stringify(space))).toEqual(space);
+  space = toNewTab(space, "c", 2);
+  expect(shown(space)).toEqual(["c", "b,a"]);
+  expect(openAddresses(activeTab(space))).toEqual(["c"]);
+  // Its only pane takes the tab along.
+  expect(shown(toNewTab(space, "c"))).toEqual(["b,a", "c"]);
+  expect(shown(dropTab(addTab(three), 2, 1, "right"))).toEqual(["a", "c", "b"]);
+  expect(dropTab(three, 3, 1, "left")).toBe(three);
 });
 
 const terminal = (address: string, space: string | null, provider: Terminal["provider"] = "codex") =>

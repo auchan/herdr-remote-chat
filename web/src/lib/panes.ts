@@ -145,11 +145,13 @@ export function closeTab(space: Workspace, id: number): Workspace {
   return space.active === id ? selectTab(closed, next.id) : closed;
 }
 
-/** Puts a tab where another one is. */
-export function moveTab(space: Workspace, id: number, target: number): Workspace {
-  const index = space.tabs.findIndex((t) => t.id === target);
+/** Puts a tab before another one, or last. */
+export function moveTab(space: Workspace, id: number, before: number | null): Workspace {
+  const moved = space.tabs.find((t) => t.id === id);
+  if (!moved || before === id) return space;
   const tabs = space.tabs.filter((t) => t.id !== id);
-  tabs.splice(index, 0, space.tabs.find((t) => t.id === id)!);
+  const index = tabs.findIndex((t) => t.id === before);
+  tabs.splice(index < 0 ? tabs.length : index, 0, moved);
   return { ...space, tabs };
 }
 
@@ -197,12 +199,36 @@ export function dropOn(space: Workspace, address: string, pane: number, side: Si
   return patchTab(next, tab.id, { layout, focused, zoomed: false });
 }
 
-/** Gives the terminal a tab of its own. */
-export function toNewTab(space: Workspace, address: string): Workspace {
+const renumber = (layout: Layout, by: number): Layout =>
+  "children" in layout ?
+    { ...layout, id: layout.id + by, children: [renumber(layout.children[0], by), renumber(layout.children[1], by)] }
+  : { ...layout, id: layout.id + by };
+
+/** Drops a whole tab beside a pane of the active one, or into an empty pane. Its own splits stay as they are. */
+export function dropTab(space: Workspace, id: number, pane: number, side: Side): Workspace {
+  const into = activeTab(space);
+  const from = space.tabs.find((t) => t.id === id);
+  const target = panesOf(into.layout).find((p) => p.id === pane);
+  if (!from || !target || id === into.id) return space;
+  const by = lastId(into.layout);
+  const added = renumber(from.layout, by);
+  const row = side === "left" || side === "right";
+  const first = side === "left" || side === "top";
+  const layout = change(into.layout, pane, (old) =>
+    target.address === null ? added
+    : { id: by + lastId(from.layout) + 1, dir: row ? "row" : "column", ratio: 0.5, children: first ? [added, old] : [old, added] });
+  if (panesOf(layout).length > MAX_PANES) return space;
+  const rest = { ...space, tabs: space.tabs.filter((t) => t.id !== id) };
+  return patchTab(rest, into.id, { layout, focused: from.focused + by, zoomed: false });
+}
+
+/** Gives the terminal a tab of its own, before the given one or last. */
+export function toNewTab(space: Workspace, address: string, before: number | null = null): Workspace {
   const from = findOpen(space, address);
-  if (from && !("children" in from.tab.layout)) return selectTab(space, from.tab.id);
+  if (from && !("children" in from.tab.layout)) return selectTab(moveTab(space, from.tab.id, before), from.tab.id);
   if (space.tabs.length >= MAX_TABS) return space;
-  return addTab(from ? closeIn(space, from.tab, from.pane.id) : space, address);
+  const next = addTab(from ? closeIn(space, from.tab, from.pane.id) : space, address);
+  return moveTab(next, next.active, before);
 }
 
 /** Herdr's split of any number of terminals as splits of two, without those not `wanted`. */

@@ -69,6 +69,24 @@ const PaneButton = ({ className = "", ...props }: React.ComponentProps<typeof Ic
   />
 );
 
+/** Shows that a pane can be dragged by its head, where there is somewhere to go. */
+function Grip() {
+  const useful = useStore(({ space }) => {
+    const tab = activeTab(space);
+    return !tab.zoomed && ("children" in tab.layout || space.tabs.some((t) => t !== tab && t.space === tab.space));
+  });
+  return useful && (
+    <span
+      title={w.movePane}
+      className="absolute top-1/2 left-1/2 z-10 grid h-[1.125rem] w-7 -translate-1/2 cursor-grab place-items-center rounded bg-bg/85 text-faint opacity-0 group-hover/head:opacity-100 hover:bg-fill hover:text-fg active:cursor-grabbing touch:hidden"
+    >
+      <svg viewBox="0 0 12 7" className="h-[0.4375rem] w-3" fill="currentColor" aria-hidden>
+        {[1, 6, 11].flatMap((x) => [1, 6].map((y) => <circle key={`${x} ${y}`} cx={x} cy={y} r="1" />))}
+      </svg>
+    </span>
+  );
+}
+
 function ZoomChip() {
   const { layout, zoomed } = useStore((s) => activeTab(s.space));
   return zoomed && <span className="shrink-0 rounded bg-accent/15 px-1.5 text-[0.65625rem] font-medium text-accent">{w.zoomed(panesOf(layout).length)}</span>;
@@ -132,7 +150,8 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
           </div>
           {tools}
         </header>
-      : <header {...dragTerminal(address)} title={terminal.title} className="flex h-8 shrink-0 items-center gap-2 px-3.5 text-[0.78125rem] touch:h-12">
+      : <header {...dragTerminal(address)} title={terminal.title} className="group/head relative flex h-8 shrink-0 items-center gap-2 px-3.5 text-[0.78125rem] touch:h-12">
+          <Grip />
           <ProviderIcon provider={terminal.provider} className="size-3.5 opacity-60 group-data-active/pane:opacity-100" />
           <h1 className="shrink-0 font-medium text-muted group-data-active/pane:text-fg">{providerName(terminal.provider)}</h1>
           <span className="min-w-0 truncate text-faint" title={terminal.cwd}>

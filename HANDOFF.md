@@ -14,7 +14,7 @@
 
 空间来自 Herdr 存在 herdr-core 里的文档 `herdr-app`（`hc connect` 的 `doc.get`），终端用标签 `herdr.space` 归属空间，颜色读 `~/.config/herdr-app/shared.json`。这些都不是公开接口，Herdr 升级后要核对。新建会话是 `hc run` 加 `herdr.space` 标签，Herdr 会自动收进对应空间，标签里是没见过的空间就新建一个。网页的标签页最初照抄 Herdr 的，之后各自独立：在网页上关掉标签页不会结束终端。
 
-网页的配色取自 Herdr 自带的主题（`web/src/lib/themes.ts`），图标也是 Herdr 用的那套（许可见 `web/public/icon-licenses.txt`）。宽度 768px 以上有标签页和分屏：布局和拖放规则都在 `web/src/lib/panes.ts`，同一个终端只会打开一处；窗格平铺渲染，分屏时不会重建对话；后台标签页留在页面里保住滚动位置，但不同步。`POST /api/sync` 的 `views` 列出屏幕上的全部终端，一个请求跟踪所有窗格，最多 12 个。
+网页的配色取自 Herdr 自带的主题（`web/src/lib/themes.ts`），图标也是 Herdr 用的那套（许可见 `web/public/icon-licenses.txt`）。宽度 768px 以上有标签页和分屏：布局和拖放规则都在 `web/src/lib/panes.ts`，同一个终端只会打开一处；窗格靠标题栏（中间有手柄）拖动，标签页可以拖进窗格旁边，窗格也可以拖到标签栏的任意位置；拖的是什么记在 `web/src/lib/drag.ts`，标签页只能在同一个窗口里拖；窗格平铺渲染，分屏时不会重建对话；后台标签页留在页面里保住滚动位置，但不同步。`POST /api/sync` 的 `views` 列出屏幕上的全部终端，一个请求跟踪所有窗格，最多 12 个。
 
 网页的中英文在 `web/src/lib/i18n.ts`，设置里可以手动选语言，默认看浏览器首选语言：是中文就用中文，否则用英文。切换立即生效、不刷新页面，所以不要把 `w.…` 存进模块级常量，用了 `memo` 的组件要调用 `useLanguage()`。服务端的报错一律写英文并带代码，由网页和插件按代码翻译，新加的报错要在两边的词典里补上中文。
 

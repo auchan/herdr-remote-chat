@@ -5,6 +5,7 @@ import { Login } from "./components/Login";
 import { NewSpace } from "./components/NewSession";
 import { Panes } from "./components/Panes";
 import { Settings } from "./components/Settings";
+import { Sidebar } from "./components/Sidebar";
 import { TabBar } from "./components/TabBar";
 import { Button } from "./components/ui";
 import { w } from "./lib/i18n";
@@ -47,9 +48,9 @@ export function App() {
       {wide ?
         <div className="flex min-h-0 flex-1">
           {!hidden && (
-            <aside className={`shrink-0 ${collapsed ? "w-12 touch:w-14" : "w-[16.5rem] touch:w-72"}`}>
+            <Sidebar collapsed={collapsed} collapse={collapse} foldable={sidebar !== "hide"}>
               {collapsed ? <AgentRail onSettings={() => setSettings(true)} onExpand={() => collapse(false)} /> : list}
-            </aside>
+            </Sidebar>
           )}
           <main className={`flex min-w-0 flex-1 flex-col pr-2 pb-2 ${hidden ? "pl-2" : ""}`}>
             <TabBar onNewSpace={() => setNewSpace(true)} onShowList={hidden ? () => collapse(false) : undefined} />

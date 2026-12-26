@@ -1,10 +1,10 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
-import { carriesTerminal, draggedAddress, terminalOf } from "../lib/drag";
+import { draggedAddress, draggedTab, endDrag, isOurs, terminalOf } from "../lib/drag";
 import { projectOf } from "../lib/format";
 import { w } from "../lib/i18n";
 import { useLook } from "../lib/look";
-import { arrange, openAddresses, type Rect, type Side, type Split, type Tab } from "../lib/panes";
-import { dropTerminal, focusPane, openTerminal, removePane, resizePanes, useStore } from "../lib/store";
+import { arrange, MAX_PANES, openAddresses, type Rect, type Side, type Split, type Tab } from "../lib/panes";
+import { dropTerminal, focusPane, mergeTab, openTerminal, removePane, resizePanes, useStore } from "../lib/store";
 import { StatusMark, useAgents } from "./AgentList";
 import { ChatView, PaneButtons } from "./ChatView";
 import { ProviderIcon } from "./ProviderIcon";
@@ -91,13 +91,13 @@ const HALVES: Record<Side, string> = {
   bottom: "inset-x-0 bottom-0 h-1/2",
 };
 
-/** Near an edge: beside the pane there. */
+/** Near an edge: beside the pane there. A tab always goes beside, it can't trade places with a pane. */
 function sideAt(e: React.DragEvent): Side {
   const { left, top, width, height } = e.currentTarget.getBoundingClientRect();
   const x = (e.clientX - left) / width;
   const y = (e.clientY - top) / height;
   const [distance, side] = ([[x, "left"], [1 - x, "right"], [y, "top"], [1 - y, "bottom"]] as [number, Side][]).sort((a, b) => a[0] - b[0])[0]!;
-  return distance < 0.25 ? side : "center";
+  return distance < 0.25 || draggedTab() ? side : "center";
 }
 
 function TabPanes({ tab, front }: { tab: Tab; front: boolean }) {
@@ -130,7 +130,10 @@ function TabPanes({ tab, front }: { tab: Tab; front: boolean }) {
             onPointerDownCapture={() => focusPane(pane.id)}
             onFocusCapture={() => focusPane(pane.id)}
             onDragOver={(e) => {
-              if (!carriesTerminal(e) || (pane.address !== null && draggedAddress() === pane.address)) return;
+              if (!isOurs(e) || (pane.address !== null && draggedAddress() === pane.address)) return;
+              const moved = draggedTab();
+              const room = MAX_PANES - panes.length + (pane.address === null ? 1 : 0);
+              if (moved && (moved.id === tab.id || moved.panes > room)) return;
               e.preventDefault();
               const side = pane.address === null ? "center" : sideAt(e);
               if (over?.pane !== pane.id || over.side !== side) setOver({ pane: pane.id, side });
@@ -138,10 +141,14 @@ function TabPanes({ tab, front }: { tab: Tab; front: boolean }) {
             onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(null)}
             onDrop={(e) => {
               setOver(null);
+              const moved = draggedTab();
               const address = terminalOf(e);
-              if (!address) return;
+              if (!moved && !address) return;
               e.preventDefault();
-              dropTerminal(address, pane.id, sideAt(e));
+              const side = sideAt(e);
+              endDrag();
+              if (moved) mergeTab(moved.id, pane.id, side);
+              else dropTerminal(address!, pane.id, side);
             }}
           >
             <div className={`@container relative h-full overflow-hidden bg-bg ${gaps ? "rounded-[0.6875rem]" : ""}`}>

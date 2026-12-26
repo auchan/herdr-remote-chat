@@ -1,9 +1,9 @@
 import { PanelLeft, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { carriesTerminal, terminalOf } from "../lib/drag";
+import { dragTab, draggedTab, endDrag, isOurs, terminalOf } from "../lib/drag";
 import { w } from "../lib/i18n";
-import { activeTab, openAddresses, type Tab } from "../lib/panes";
-import { frontTab, openInNewTab, removeTab, reorderTab, useStore } from "../lib/store";
+import { activeTab, openAddresses, panesOf, type Tab } from "../lib/panes";
+import { frontTab, openInNewTab, placeTab, removeTab, useStore } from "../lib/store";
 import type { Status } from "../lib/types";
 import { StatusMark } from "./AgentList";
 import { NewMenu } from "./NewSession";
@@ -21,61 +21,45 @@ const Foot = ({ side }: { side: "left" | "right" }) => (
   </svg>
 );
 
-function TabItem({ tab, front, only, dragging, setDragging }: {
+function TabItem({ tab, front, only, mark }: {
   tab: Tab;
   front: boolean;
   only: boolean;
-  dragging: number | null;
-  setDragging: (id: number | null) => void;
+  /** The side on which something would be dropped. */
+  mark: "left" | "right" | null;
 }) {
   const terminals = useStore((s) => s.terminals);
   const item = useRef<HTMLLIElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const [target, setTarget] = useState(false);
   useEffect(() => {
     if (front) item.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [front]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const open = openAddresses(tab).flatMap((a) => terminals?.find((t) => t.address === a) ?? []);
+  const addresses = openAddresses(tab);
+  const open = addresses.flatMap((a) => terminals?.find((t) => t.address === a) ?? []);
   const lead = open.find((t) => t.provider) ?? open[0];
   const urgent = URGENT.flatMap((status) => open.find((t) => t.status === status) ?? [])[0];
   const leave = () => {
     clearTimeout(timer.current);
     timer.current = undefined;
-    setTarget(false);
   };
   return (
     <li
       ref={item}
-      draggable
-      onDragStart={(e) => {
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", lead?.title ?? "");
-        setDragging(tab.id);
-      }}
-      onDragEnd={() => setDragging(null)}
+      data-tab={tab.id}
+      {...dragTab({ id: tab.id, front, panes: panesOf(tab.layout).length }, addresses)}
       onDragOver={(e) => {
-        const terminal = carriesTerminal(e);
-        if (!terminal && (dragging === null || dragging === tab.id)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        setTarget(true);
-        // Holding an agent over a tab opens it, to drop on one of its panes.
-        if (terminal) timer.current ??= setTimeout(() => frontTab(tab.id), HOVER_MS);
+        // Holding something over a tab opens it, to drop on one of its panes.
+        if (isOurs(e) && !front && draggedTab()?.id !== tab.id) timer.current ??= setTimeout(() => frontTab(tab.id), HOVER_MS);
       }}
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && leave()}
-      onDrop={(e) => {
-        leave();
-        if (dragging === null) return;
-        e.preventDefault();
-        e.stopPropagation();
-        reorderTab(dragging, tab.id);
-      }}
+      onDrop={leave}
       onAuxClick={(e) => e.button === 1 && removeTab(tab.id)}
       className={`group relative flex h-[2.1875rem] shrink-0 items-center gap-[0.4375rem] rounded-t-[0.5625rem] px-[0.8125rem] text-[0.78125rem] touch:h-11 ${
-        front ? "bg-bg font-medium" : "text-muted hover:bg-fill"} ${target ? "ring-1 ring-accent ring-inset" : ""}`}
+        front ? "bg-bg font-medium" : "text-muted hover:bg-fill"}`}
     >
+      {mark && <span className={`pointer-events-none absolute inset-y-1.5 z-10 w-0.5 rounded-full bg-accent ${mark === "left" ? "-left-px" : "-right-px"}`} />}
       {front && <><Foot side="left" /><Foot side="right" /></>}
       <button
         type="button"
@@ -108,34 +92,57 @@ export function TabBar({ onNewSpace, onShowList }: { onNewSpace: () => void; onS
   const spaces = useStore((s) => s.spaces);
   const here = activeTab(space).space;
   const tabs = space.tabs.filter((t) => t.space === here);
-  const [dragging, setDragging] = useState<number | null>(null);
-  const [target, setTarget] = useState(false);
+  /** Where a drop would go: before this tab, or last. */
+  const [before, setBefore] = useState<number | null | undefined>(undefined);
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const end = () => setBefore(undefined);
+    window.addEventListener("dragend", end);
+    return () => window.removeEventListener("dragend", end);
+  }, []);
+  const placeAt = (x: number): number | null => {
+    const next = [...list.current!.children].find((li) => {
+      const { left, width } = li.getBoundingClientRect();
+      return x < left + width / 2;
+    });
+    return next ? Number((next as HTMLElement).dataset.tab) : null;
+  };
   return (
     <nav
       aria-label={w.tabs}
       className="flex h-[2.875rem] shrink-0 items-end pr-3 touch:h-14"
       onDragOver={(e) => {
-        if (!carriesTerminal(e)) return;
+        if (!isOurs(e)) return;
         e.preventDefault();
-        setTarget(true);
+        setBefore(placeAt(e.clientX));
       }}
-      onDragLeave={() => setTarget(false)}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setBefore(undefined)}
       onDrop={(e) => {
-        setTarget(false);
+        setBefore(undefined);
+        const moved = draggedTab();
         const address = terminalOf(e);
-        if (!address) return;
+        if (!moved && !address) return;
         e.preventDefault();
-        openInNewTab(address);
+        endDrag();
+        const at = placeAt(e.clientX);
+        if (moved) placeTab(moved.id, at, moved.front);
+        else openInNewTab(address!, at);
       }}
     >
       {onShowList && <IconButton label={w.showList} className="mb-1 size-7! touch:size-10!" onClick={onShowList}><PanelLeft size="0.9375rem" /></IconButton>}
       {/* The padding holds the outer tabs' feet, which would be cut off otherwise. */}
-      <ul className="flex min-w-0 items-end overflow-x-auto px-[0.6875rem] [scrollbar-width:none]">
-        {tabs.map((tab) => (
-          <TabItem key={tab.id} tab={tab} front={tab.id === space.active} only={tabs.length === 1} dragging={dragging} setDragging={setDragging} />
+      <ul ref={list} className="flex min-w-0 items-end overflow-x-auto px-[0.6875rem] [scrollbar-width:none]">
+        {tabs.map((tab, i) => (
+          <TabItem
+            key={tab.id}
+            tab={tab}
+            front={tab.id === space.active}
+            only={tabs.length === 1}
+            mark={before === tab.id ? "left" : before === null && i === tabs.length - 1 ? "right" : null}
+          />
         ))}
       </ul>
-      <NewMenu space={spaces.find((s) => s.id === here)} onNewSpace={onNewSpace} className={`mb-1 rounded-lg ${target ? "bg-accent/15 text-accent" : ""}`} />
+      <NewMenu space={spaces.find((s) => s.id === here)} onNewSpace={onNewSpace} className="mb-1 rounded-lg" />
     </nav>
   );
 }
