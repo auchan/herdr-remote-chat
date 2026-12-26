@@ -37,7 +37,9 @@ Without the source code, the folder `mods/remote-chat/` is all you need: the pan
 
 ## Connecting a phone
 
-The program listens only on `127.0.0.1`. Choose a connection under **Connection** in the desktop panel (or in the web page's settings), then create a QR code and scan it with your phone.
+The program listens only on `127.0.0.1`. Choose a connection under **Connection** in the desktop panel, then create a QR code and scan it with your phone.
+
+Without the desktop mod, open the web page on the computer itself: its settings have the same choices. Opened from a phone, the page doesn't show them.
 
 | Connection | Address | What it takes |
 |---|---|---|
