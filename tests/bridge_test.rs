@@ -156,7 +156,7 @@ async fn only_pictures_are_taken_in() {
 
 #[test]
 fn addresses_cannot_smuggle_options() {
-    assert!(["t1", "aliyun/t1", "my.box/t1b"].iter().all(|a| is_valid_address(a)));
+    assert!(["t1", "vps/t1", "my.box/t1b"].iter().all(|a| is_valid_address(a)));
     assert!(["", "--force", "a/--x", "a/b/c", "t1 x", "/t1"].iter().all(|a| !is_valid_address(a)));
 }
 
