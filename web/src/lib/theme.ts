@@ -13,7 +13,7 @@ export function applyTheme(theme: Theme) {
   const dark = theme === "dark" || (theme === "system" && system.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
-    meta.content = dark ? "#181818" : "#ffffff";
+    meta.content = dark ? "#17191d" : "#ffffff";
   }
 }
 

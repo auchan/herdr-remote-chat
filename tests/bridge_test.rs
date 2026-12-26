@@ -7,7 +7,7 @@ use herdr_remote_chat::auth::Pairing;
 use herdr_remote_chat::config::{Config, valid_public_url};
 use herdr_remote_chat::hc::{Applied, Snapshot, apply_event, is_valid_address, terminals_of};
 use herdr_remote_chat::server::{router, shows_all};
-use herdr_remote_chat::sync::{Position, wait_for_update};
+use herdr_remote_chat::sync::{Position, View, wait_for_update};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
@@ -183,18 +183,18 @@ async fn sync_sends_only_what_changed() {
     app.terminals.send_replace(Snapshot { rev: 5, terminals: terminals_of(&records), error: None });
 
     let short = Duration::from_millis(50);
-    let mut at = Position { address: Some("t1".into()), ..Position::default() };
+    let mut at = Position { views: vec![View { address: "t1".into(), ..View::default() }], ..Position::default() };
     let first = wait_for_update(&app, &at, short).await;
-    assert!(first.access.is_some() && first.screen.is_none());
-    let chat = first.chat.unwrap();
+    assert!(first.access.is_some() && first.screens.is_empty());
+    let chat = first.chats.into_iter().next().unwrap();
     assert!(chat.reset);
     assert_eq!(chat.messages.len(), 1);
 
     at.agents = first.agents.unwrap().rev;
     at.access = first.access.unwrap().rev;
-    (at.epoch, at.rev) = (chat.epoch, chat.rev);
+    (at.views[0].epoch, at.views[0].rev) = (chat.epoch, chat.rev);
     let idle = wait_for_update(&app, &at, short).await;
-    assert!(idle.agents.is_none() && idle.access.is_none() && idle.chat.is_none());
+    assert!(idle.agents.is_none() && idle.access.is_none() && idle.chats.is_empty());
 
     // An append is noticed while the request is already waiting.
     let started = Instant::now();
@@ -205,7 +205,7 @@ async fn sync_sends_only_what_changed() {
     let update = wait_for_update(&app, &at, Duration::from_secs(5)).await;
     writer.await.unwrap();
     assert!(started.elapsed() < Duration::from_secs(2));
-    let chat = update.chat.unwrap();
+    let chat = update.chats.into_iter().next().unwrap();
     assert!(!chat.reset);
     assert_eq!(chat.messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["二"]);
 }

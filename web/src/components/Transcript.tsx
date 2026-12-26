@@ -9,7 +9,7 @@ import { Markdown } from "./Markdown";
 import { Steps } from "./Steps";
 import { Button } from "./ui";
 
-const bubble = "max-w-[85%] rounded-2xl bg-fill px-4 py-2.5 break-words whitespace-pre-wrap";
+const bubble = "max-w-[85%] rounded-xl bg-fill px-3.5 py-2 touch:rounded-2xl touch:px-4 touch:py-2.5 break-words whitespace-pre-wrap";
 
 const TurnView = memo(function TurnView({ turn, live }: { turn: Turn; live: boolean }) {
   if (turn.role === "user") {
@@ -109,7 +109,7 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
           setAway(distance > 400);
         }}
       >
-        <div ref={content} className="mx-auto max-w-3xl space-y-7 px-4 pt-6 pb-8 sm:px-6">
+        <div ref={content} className="mx-auto max-w-3xl space-y-6 px-4 pt-5 pb-7 @xl:px-6">
           {chat.more && (
             <div className="text-center">
               <Button variant="quiet" disabled={loading} onClick={() => void earlier()}>

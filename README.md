@@ -7,6 +7,7 @@ See and steer the coding agents in herdr-core (`hc`) from your phone. One Rust p
 - Shows **Claude Code**, **Codex** and **Antigravity** sessions as conversations, with tool calls and code changes you can expand
 - When an agent waits for an approval, choose the answer on your phone
 - For agents on other machines and for plain terminals, shows the terminal's screen and lets you type
+- On a wide screen, split the page into panes to follow several agents at once
 
 The web page is in English or Chinese, following the phone's language; the desktop panel is in English.
 

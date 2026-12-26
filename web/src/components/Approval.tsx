@@ -32,11 +32,11 @@ export function Approval({ terminal, screen, onOpenTerminal }: { terminal: Termi
   return (
     <section
       aria-label={w.waiting}
-      className="mx-auto w-full max-w-3xl px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5"
+      className="mx-auto min-h-0 w-full max-w-3xl overflow-y-auto px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] @xl:px-6 @xl:pb-4"
     >
-      <div className="rounded-2xl border border-line bg-raised p-4 shadow-[0_2px_16px_rgb(0_0_0/0.07)]">
+      <div className="rounded-xl border border-line bg-fill p-3.5">
         <div className="flex items-center gap-2 font-medium">
-          <span className="size-2 rounded-full bg-warn" />
+          <span className="size-2 rounded-full bg-blocked" />
           {w.asks[terminal.statusKind ?? ""] ?? w.asksOther}
         </div>
         {screen === null ?

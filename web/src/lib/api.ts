@@ -1,5 +1,5 @@
 import { describe, w } from "./i18n";
-import type { AccessSettings, AccessStatus, Message, SessionSummary, SyncUpdate } from "./types";
+import type { AccessSettings, AccessStatus, Message, Position, SessionSummary, SyncUpdate } from "./types";
 
 /** `unauthorized`: log in to the bridge. `gateway`: the login in front of it (Cloudflare Access) expired. */
 export class ApiError extends Error {
@@ -38,7 +38,7 @@ const get = <T>(path: string, params: Record<string, string> = {}, signal?: Abor
 const post = <T = unknown>(path: string, body: unknown = {}) => request<T>("POST", path, body);
 
 export const api = {
-  sync: (params: Record<string, string>, signal: AbortSignal) => get<SyncUpdate>("/api/sync", params, signal),
+  sync: (position: Position, signal: AbortSignal) => request<SyncUpdate>("POST", "/api/sync", position, signal),
   login: (credentials: { code: string } | { token: string }) => post("/api/auth", credentials),
   logout: () => post("/api/logout"),
   history: (address: string, before: number) =>

@@ -69,8 +69,15 @@ export interface ChatUpdate {
 export interface SyncUpdate {
   agents?: { rev: number; terminals: Terminal[]; error: string | null };
   access?: AccessStatus & { rev: number };
-  chat?: ChatUpdate;
-  screen?: { address: string; hash: string; text: string };
+  chats?: ChatUpdate[];
+  screens?: { address: string; hash: string; text: string }[];
+}
+
+/** What the page has, so that the service sends only what differs. */
+export interface Position {
+  agents: number;
+  access: number;
+  views: { address: string; epoch: string; rev: number; screen: string; terminal: boolean }[];
 }
 
 export interface SessionSummary {

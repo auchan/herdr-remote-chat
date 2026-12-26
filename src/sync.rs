@@ -12,19 +12,29 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
+use tokio::task::JoinSet;
 
 pub const HOLD: Duration = Duration::from_secs(25);
 const TICK: Duration = Duration::from_millis(300);
 const PAGE: usize = 150;
 const NO_SESSION: &str = "none";
+/// Terminals one client may follow at once; each may cost a run of `hc` a second.
+const MAX_VIEWS: usize = 12;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Position {
     pub agents: u64,
     pub access: u64,
-    /// Terminal being viewed, with the position in its chat.
-    pub address: Option<String>,
+    /// The terminals on screen.
+    pub views: Vec<View>,
+}
+
+/// A terminal being viewed, with the position in its chat.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default)]
+pub struct View {
+    pub address: String,
     pub epoch: String,
     pub rev: u64,
     /// Hash of the screen the client shows.
@@ -39,10 +49,10 @@ pub struct Update {
     pub agents: Option<Agents>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub access: Option<Versioned<access::Status>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub chat: Option<Chat>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub screen: Option<Screen>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub chats: Vec<Chat>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub screens: Vec<Screen>,
 }
 
 #[derive(Debug, Serialize)]
@@ -83,7 +93,7 @@ pub struct Screen {
 
 impl Update {
     fn is_empty(&self) -> bool {
-        self.agents.is_none() && self.access.is_none() && self.chat.is_none() && self.screen.is_none()
+        self.agents.is_none() && self.access.is_none() && self.chats.is_empty() && self.screens.is_empty()
     }
 }
 
@@ -108,7 +118,8 @@ pub async fn wait_for_update(app: &Arc<App>, at: &Position, hold: Duration) -> U
     let mut terminals = app.terminals.subscribe();
     let mut access = app.access.subscribe();
     let mut shutdown = app.shutdown.subscribe();
-    let mut screen_read: Option<Instant> = None;
+    let views = &at.views[..at.views.len().min(MAX_VIEWS)];
+    let mut screens_read: Vec<Option<Instant>> = vec![None; views.len()];
 
     loop {
         let mut update = Update::default();
@@ -128,23 +139,27 @@ pub async fn wait_for_update(app: &Arc<App>, at: &Position, hold: Duration) -> U
                 update.access = Some(Versioned { rev: status.rev, value: status.clone() });
             }
         }
-        let viewed = at.address.as_deref().and_then(|address| app.terminal(address));
-        if let Some(terminal) = &viewed {
-            let (chat, has_session) = chat_since(app, terminal, at).await;
-            update.chat = chat;
-            let wanted = at.terminal || !has_session || terminal.status == "blocked";
+        let mut screens = JoinSet::new();
+        for (view, screen_read) in views.iter().zip(&mut screens_read) {
+            let Some(terminal) = app.terminal(&view.address) else { continue };
+            let (chat, has_session) = chat_since(app, &terminal, view).await;
+            update.chats.extend(chat);
+            let wanted = view.terminal || !has_session || terminal.status == "blocked";
             let pause = Duration::from_millis(if terminal.remote { 2000 } else { 1000 });
             if wanted && screen_read.is_none_or(|t| t.elapsed() >= pause) {
-                update.screen = changed_screen(terminal, at).await;
-                screen_read = Some(Instant::now());
+                screens.spawn(changed_screen(terminal, view.clone()));
+                *screen_read = Some(Instant::now());
             }
+        }
+        while let Some(screen) = screens.join_next().await {
+            update.screens.extend(screen.ok().flatten());
         }
 
         let left = deadline.saturating_duration_since(Instant::now());
         if !update.is_empty() || left.is_zero() || *shutdown.borrow() {
             return update;
         }
-        let nap = if viewed.is_some() { TICK.min(left) } else { left };
+        let nap = if views.is_empty() { left } else { TICK.min(left) };
         tokio::select! {
             _ = terminals.changed() => {}
             _ = access.changed() => {}
@@ -155,7 +170,7 @@ pub async fn wait_for_update(app: &Arc<App>, at: &Position, hold: Duration) -> U
 }
 
 /// The chat if it differs from the client's, and whether there is a session at all.
-async fn chat_since(app: &Arc<App>, terminal: &Terminal, at: &Position) -> (Option<Chat>, bool) {
+async fn chat_since(app: &Arc<App>, terminal: &Terminal, at: &View) -> (Option<Chat>, bool) {
     let (app, terminal) = (app.clone(), terminal.clone());
     let (epoch, rev) = (at.epoch.clone(), at.rev);
     tokio::task::spawn_blocking(move || {
@@ -216,7 +231,7 @@ pub fn earlier_messages(app: &App, terminal: &Terminal, before: u64) -> (Vec<Cha
     (all[start..end].to_vec(), start > 0)
 }
 
-async fn changed_screen(terminal: &Terminal, at: &Position) -> Option<Screen> {
+async fn changed_screen(terminal: Terminal, at: View) -> Option<Screen> {
     let history = if at.terminal { 200 } else { 0 };
     let text = match hc::read_screen(&terminal.address, history).await {
         Ok(text) => text,
@@ -225,5 +240,5 @@ async fn changed_screen(terminal: &Terminal, at: &Position) -> Option<Screen> {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
     let hash = format!("{:x}", hasher.finish());
-    (hash != at.screen).then(|| Screen { address: terminal.address.clone(), hash, text })
+    (hash != at.screen).then_some(Screen { address: terminal.address, hash, text })
 }

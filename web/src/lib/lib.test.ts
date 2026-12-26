@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { describe, en, wordsFor, zh } from "./i18n";
+import { arrange, closePane, ONE_PANE, panesOf, parseLayout, resizeSplit, showIn, splitPane } from "./panes";
 import { findPrompt } from "./prompt";
 import { countDiff, mergeMessages, summarize, toTurns } from "./turns";
 import type { Message, ToolCall } from "./types";
@@ -84,4 +85,23 @@ test("errors are worded by code, or as the service put them", () => {
   expect(describe("hc", "no such terminal", zh)).toBe("Herdr 没能完成操作：no such terminal");
   expect(describe("stale", "The terminal changed", en)).toBe("The terminal changed");
   expect(describe("io", "disk full", zh)).toBe("disk full");
+});
+
+test("panes split, close, resize and fill the window", () => {
+  let [layout, right] = splitPane(showIn(ONE_PANE, 1, "a"), 1, "row", "b");
+  let below: number;
+  [layout, below] = splitPane(layout, right, "column", null);
+  layout = resizeSplit(layout, layout.id, 0.99);
+  const at = Object.fromEntries(arrange(layout).panes.map(([p, r]) => [p.id, r]));
+  expect(at[1]).toEqual({ x: 0, y: 0, w: 0.85, h: 1 });
+  expect(at[below]!.y).toBe(0.5);
+  expect(panesOf(layout).reduce((sum, p) => sum + at[p.id]!.w * at[p.id]!.h, 0)).toBeCloseTo(1);
+  expect(panesOf(closePane(layout, right)).map((p) => p.id)).toEqual([1, below]);
+  expect(closePane(ONE_PANE, 1)).toEqual(ONE_PANE);
+  expect(parseLayout(JSON.stringify(layout))).toEqual(layout);
+});
+
+test("a damaged saved layout is ignored", () => {
+  const twice = { id: 3, dir: "row", ratio: 0.5, children: [ONE_PANE, ONE_PANE] };
+  for (const bad of [null, "", "{", "[]", '{"id":1}', JSON.stringify(twice)]) expect(parseLayout(bad)).toBeNull();
 });

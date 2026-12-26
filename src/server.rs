@@ -63,7 +63,7 @@ impl IntoResponse for ApiError {
 
 pub fn router(app: Arc<App>) -> Router {
     let private = Router::new()
-        .route("/api/sync", get(sync_updates))
+        .route("/api/sync", post(sync_updates))
         .route("/api/status", get(status))
         .route("/api/history", get(history))
         .route("/api/sessions", get(list_sessions))
@@ -128,7 +128,7 @@ async fn logout() -> impl IntoResponse {
     ([(header::SET_COOKIE, expired)], Json(json!({ "ok": true })))
 }
 
-async fn sync_updates(State(app): Shared, Query(position): Query<Position>) -> Json<sync::Update> {
+async fn sync_updates(State(app): Shared, Json(position): Json<Position>) -> Json<sync::Update> {
     Json(sync::wait_for_update(&app, &position, HOLD).await)
 }
 
