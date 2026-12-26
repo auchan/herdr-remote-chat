@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { AgentList, AgentRail } from "./components/AgentList";
 import { ChatView } from "./components/ChatView";
 import { Login } from "./components/Login";
+import { NewSpace } from "./components/NewSession";
 import { Panes } from "./components/Panes";
 import { Settings } from "./components/Settings";
 import { TabBar } from "./components/TabBar";
 import { Button } from "./components/ui";
 import { w } from "./lib/i18n";
+import { useLook } from "./lib/look";
 import { closeTerminal, useStore } from "./lib/store";
 
 export function App() {
@@ -15,6 +17,8 @@ export function App() {
   const selected = useStore((s) => s.selected);
   const wide = useStore((s) => s.wide);
   const [settings, setSettings] = useState(false);
+  const [newSpace, setNewSpace] = useState(false);
+  const { sidebar } = useLook();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("list") === "collapsed");
   const collapse = (to: boolean) => {
     localStorage.setItem("list", to ? "collapsed" : "open");
@@ -27,10 +31,12 @@ export function App() {
   }, [waiting, terminal?.title]);
 
   if (connection === "login") return <Login />;
+  const hidden = collapsed && sidebar === "hide";
+  const list = <AgentList onSettings={() => setSettings(true)} onCollapse={() => collapse(true)} onNewSpace={() => setNewSpace(true)} />;
   return (
     <div className="flex h-dvh flex-col bg-side">
       {connection === "offline" && (
-        <p role="status" className="bg-fill px-4 pt-[max(0.375rem,env(safe-area-inset-top))] pb-1.5 text-center text-[13px] text-muted">{w.offline}</p>
+        <p role="status" className="bg-fill px-4 pt-[max(0.375rem,env(safe-area-inset-top))] pb-1.5 text-center text-[0.8125rem] text-muted">{w.offline}</p>
       )}
       {connection === "gateway" && (
         <div role="alert" className="flex items-center justify-center gap-3 bg-warn-fill px-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 text-sm text-warn">
@@ -40,18 +46,18 @@ export function App() {
       )}
       {wide ?
         <div className="flex min-h-0 flex-1">
-          <aside className={`shrink-0 ${collapsed ? "w-12 touch:w-14" : "w-72 lg:w-76"}`}>
-            {collapsed ?
-              <AgentRail onSettings={() => setSettings(true)} onExpand={() => collapse(false)} />
-            : <AgentList onSettings={() => setSettings(true)} onCollapse={() => collapse(true)} />}
-          </aside>
-          <main className="flex min-w-0 flex-1 flex-col pr-[5px] pb-[5px]">
-            <TabBar />
+          {!hidden && (
+            <aside className={`shrink-0 ${collapsed ? "w-12 touch:w-14" : "w-[16.5rem] touch:w-72"}`}>
+              {collapsed ? <AgentRail onSettings={() => setSettings(true)} onExpand={() => collapse(false)} /> : list}
+            </aside>
+          )}
+          <main className={`flex min-w-0 flex-1 flex-col pr-2 pb-2 ${hidden ? "pl-2" : ""}`}>
+            <TabBar onNewSpace={() => setNewSpace(true)} onShowList={hidden ? () => collapse(false) : undefined} />
             <Panes />
           </main>
         </div>
       : !selected ?
-        <aside className="min-h-0 flex-1"><AgentList onSettings={() => setSettings(true)} onCollapse={() => collapse(true)} /></aside>
+        <aside className="min-h-0 flex-1">{list}</aside>
       : <main className="min-h-0 flex-1 bg-bg">
           {terminal ? <ChatView terminal={terminal} />
           : terminals ?
@@ -61,6 +67,7 @@ export function App() {
             </div>
           : <p className="grid h-full place-content-center p-6 text-sm text-faint">{w.connecting}</p>}
         </main>}
+      {newSpace && <NewSpace onClose={() => setNewSpace(false)} />}
       {settings && <Settings onClose={() => setSettings(false)} />}
     </div>
   );

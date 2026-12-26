@@ -11,6 +11,21 @@ export interface Terminal {
   statusMs?: number;
   title: string;
   cwd: string;
+  /** Herdr's space it is in. */
+  space: string | null;
+  branch: string | null;
+}
+
+/** Terminals as Herdr lays them out. */
+export type Arrangement = string | { row: boolean; children: Arrangement[]; weights: number[] };
+
+export interface Space {
+  id: string;
+  name: string;
+  machine: string | null;
+  folder: string;
+  color: string | null;
+  tabs: Arrangement[];
 }
 
 export interface ToolCall {
@@ -67,7 +82,7 @@ export interface ChatUpdate {
 }
 
 export interface SyncUpdate {
-  agents?: { rev: number; terminals: Terminal[]; error: string | null };
+  agents?: { rev: number; terminals: Terminal[]; spaces: Space[]; error: string | null };
   access?: AccessStatus & { rev: number };
   chats?: ChatUpdate[];
   screens?: { address: string; hash: string; text: string }[];

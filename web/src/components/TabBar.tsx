@@ -1,11 +1,12 @@
-import { Plus, X } from "lucide-react";
+import { PanelLeft, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { carriesTerminal, terminalOf } from "../lib/drag";
 import { w } from "../lib/i18n";
-import { openAddresses, type Tab } from "../lib/panes";
-import { openInNewTab, openTab, removeTab, reorderTab, selectTab, useStore } from "../lib/store";
+import { activeTab, openAddresses, type Tab } from "../lib/panes";
+import { frontTab, openInNewTab, removeTab, reorderTab, useStore } from "../lib/store";
 import type { Status } from "../lib/types";
 import { StatusMark } from "./AgentList";
+import { NewMenu } from "./NewSession";
 import { ProviderIcon } from "./ProviderIcon";
 import { IconButton } from "./ui";
 
@@ -13,15 +14,21 @@ const URGENT: Status[] = ["blocked", "error", "done", "working"];
 /** Long enough not to switch tabs while passing over them. */
 const HOVER_MS = 500;
 
-function TabItem({ tab, front, index, dragging, setDragging }: {
+/** Where the front tab's foot curves into the panel below. */
+const Foot = ({ side }: { side: "left" | "right" }) => (
+  <svg viewBox="0 0 9 9" aria-hidden className={`absolute bottom-0 size-[0.5625rem] fill-bg ${side === "left" ? "-left-[0.5625rem]" : "-right-[0.5625rem]"}`}>
+    <path d={side === "left" ? "M0 9A9 9 0 0 0 9 0V9Z" : "M0 0A9 9 0 0 0 9 9H0Z"} />
+  </svg>
+);
+
+function TabItem({ tab, front, only, dragging, setDragging }: {
   tab: Tab;
   front: boolean;
-  index: number;
+  only: boolean;
   dragging: number | null;
   setDragging: (id: number | null) => void;
 }) {
   const terminals = useStore((s) => s.terminals);
-  const only = useStore((s) => s.space.tabs.length === 1);
   const item = useRef<HTMLLIElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [target, setTarget] = useState(false);
@@ -55,7 +62,7 @@ function TabItem({ tab, front, index, dragging, setDragging }: {
         e.stopPropagation();
         setTarget(true);
         // Holding an agent over a tab opens it, to drop on one of its panes.
-        if (terminal) timer.current ??= setTimeout(() => selectTab(tab.id), HOVER_MS);
+        if (terminal) timer.current ??= setTimeout(() => frontTab(tab.id), HOVER_MS);
       }}
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && leave()}
       onDrop={(e) => {
@@ -63,46 +70,50 @@ function TabItem({ tab, front, index, dragging, setDragging }: {
         if (dragging === null) return;
         e.preventDefault();
         e.stopPropagation();
-        reorderTab(dragging, index);
+        reorderTab(dragging, tab.id);
       }}
       onAuxClick={(e) => e.button === 1 && removeTab(tab.id)}
-      className={`group flex h-[29px] shrink-0 items-center rounded-[7px] border pr-1 text-[12.8px] touch:h-10 ${
-        front ? "border-line bg-raised" : "border-transparent text-muted hover:bg-fill"} ${target ? "border-accent!" : ""}`}
+      className={`group relative flex h-[2.1875rem] shrink-0 items-center gap-[0.4375rem] rounded-t-[0.5625rem] px-[0.8125rem] text-[0.78125rem] touch:h-11 ${
+        front ? "bg-bg font-medium" : "text-muted hover:bg-fill"} ${target ? "ring-1 ring-accent ring-inset" : ""}`}
     >
+      {front && <><Foot side="left" /><Foot side="right" /></>}
       <button
         type="button"
         aria-current={front || undefined}
         title={open.map((t) => t.title).join("\n") || w.newTab}
-        onClick={() => selectTab(tab.id)}
-        className="flex h-full items-center gap-2 pr-1.5 pl-2.5"
+        onClick={() => frontTab(tab.id)}
+        className="flex h-full items-center gap-[0.4375rem]"
       >
-        {lead && <ProviderIcon provider={lead.provider} className="size-3.5" />}
-        <span className="max-w-44 truncate">{lead?.title ?? w.newTab}</span>
+        {lead && <ProviderIcon provider={lead.provider} className={`size-3.5 ${front ? "" : "opacity-60"}`} />}
+        <span className="max-w-[10.625rem] truncate">{lead?.title ?? w.newTab}</span>
         {urgent && <StatusMark terminal={urgent} />}
       </button>
-      {!(only && !lead) && (
+      {front && !(only && !lead) && (
         <button
           type="button"
           aria-label={w.closeTab}
           title={w.closeTab}
           onClick={() => removeTab(tab.id)}
-          className={`grid size-5 place-items-center rounded text-faint hover:bg-fill hover:text-fg touch:size-8 ${front ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 touch:hidden"}`}
+          className="-mr-1 grid size-[1.125rem] place-items-center rounded text-faint hover:bg-fill hover:text-fg touch:size-8"
         >
-          <X size={12} />
+          <X size="0.75rem" />
         </button>
       )}
     </li>
   );
 }
 
-export function TabBar() {
-  const { tabs, active } = useStore((s) => s.space);
+export function TabBar({ onNewSpace, onShowList }: { onNewSpace: () => void; onShowList?: () => void }) {
+  const space = useStore((s) => s.space);
+  const spaces = useStore((s) => s.spaces);
+  const here = activeTab(space).space;
+  const tabs = space.tabs.filter((t) => t.space === here);
   const [dragging, setDragging] = useState<number | null>(null);
   const [target, setTarget] = useState(false);
   return (
     <nav
       aria-label={w.tabs}
-      className="flex h-10 shrink-0 items-center gap-1 px-1 touch:h-13"
+      className="flex h-[2.875rem] shrink-0 items-end pr-3 touch:h-14"
       onDragOver={(e) => {
         if (!carriesTerminal(e)) return;
         e.preventDefault();
@@ -117,12 +128,14 @@ export function TabBar() {
         openInNewTab(address);
       }}
     >
-      <ul className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
-        {tabs.map((tab, i) => (
-          <TabItem key={tab.id} tab={tab} front={tab.id === active} index={i} dragging={dragging} setDragging={setDragging} />
+      {onShowList && <IconButton label={w.showList} className="mb-1 size-7! touch:size-10!" onClick={onShowList}><PanelLeft size="0.9375rem" /></IconButton>}
+      {/* The padding holds the outer tabs' feet, which would be cut off otherwise. */}
+      <ul className="flex min-w-0 items-end overflow-x-auto px-[0.6875rem] [scrollbar-width:none]">
+        {tabs.map((tab) => (
+          <TabItem key={tab.id} tab={tab} front={tab.id === space.active} only={tabs.length === 1} dragging={dragging} setDragging={setDragging} />
         ))}
       </ul>
-      <IconButton label={w.newTab} className={`size-7! touch:size-10! ${target ? "bg-accent/15 text-accent!" : ""}`} onClick={openTab}><Plus size={15} /></IconButton>
+      <NewMenu space={spaces.find((s) => s.id === here)} onNewSpace={onNewSpace} className={`mb-1 rounded-lg ${target ? "bg-accent/15 text-accent" : ""}`} />
     </nav>
   );
 }

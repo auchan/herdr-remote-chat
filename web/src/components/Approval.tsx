@@ -41,7 +41,7 @@ export function Approval({ terminal, screen, onOpenTerminal }: { terminal: Termi
         </div>
         {screen === null ?
           <p className="mt-2 text-sm text-muted">{w.reading}</p>
-        : <pre className="mt-3 max-h-[32dvh] overflow-auto rounded-xl bg-side px-3.5 py-3 font-mono text-[12.5px] leading-[1.55] whitespace-pre-wrap">{excerpt}</pre>}
+        : <pre className="mt-3 max-h-[32dvh] overflow-auto rounded-xl bg-side px-3.5 py-3 font-mono text-[0.78125rem] leading-[1.55] whitespace-pre-wrap">{excerpt}</pre>}
         {error && <p role="alert" className="mt-2 text-sm text-bad">{error}</p>}
         {prompt ?
           <div className="mt-3 flex flex-col gap-2">

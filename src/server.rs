@@ -6,7 +6,7 @@ use crate::parsers::Provider;
 use crate::process::Failure;
 use crate::sessions::{self, SessionBinding};
 use crate::sync::{self, HOLD, Position};
-use crate::{access, assets};
+use crate::{access, assets, launch, spaces};
 use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -71,6 +71,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/send", post(send))
         .route("/api/keys", post(keys))
         .route("/api/interrupt", post(interrupt))
+        .route("/api/agents", get(agents))
+        .route("/api/folders", get(folders))
+        .route("/api/terminals", post(start_terminal))
         .route("/api/access", get(access_settings).put(change_access))
         .route("/api/access/start", post(start_access))
         .route("/api/access/stop", post(stop_access))
@@ -267,6 +270,104 @@ async fn interrupt(State(app): Shared, Json(body): Json<Target>) -> Reply {
     terminal(&app, &body.address)?;
     hc::interrupt(&body.address).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct Machine {
+    machine: Option<String>,
+}
+
+/// The name goes on a command line.
+fn valid_machine(machine: Option<&str>) -> Result<(), ApiError> {
+    match machine {
+        Some(m) if !hc::is_valid_address(m) || m.contains('/') => {
+            Err(ApiError::bad_request("bad_machine", "There is no such machine"))
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn agents(Query(q): Query<Machine>) -> Reply {
+    valid_machine(q.machine.as_deref())?;
+    Ok(Json(json!({ "installed": launch::installed(q.machine.as_deref()).await? })))
+}
+
+#[derive(Deserialize)]
+struct Folder {
+    #[serde(default)]
+    path: String,
+}
+
+#[cfg(windows)]
+fn is_hidden(entry: &std::fs::DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    entry.metadata().is_ok_and(|m| m.file_attributes() & 2 != 0)
+}
+
+#[cfg(not(windows))]
+fn is_hidden(_: &std::fs::DirEntry) -> bool {
+    false // by their names
+}
+
+/// The folders in a folder of this computer, to choose where to start.
+async fn folders(State(app): Shared, Query(q): Query<Folder>) -> Reply {
+    let path = if q.path.trim().is_empty() { app.home.clone() } else { PathBuf::from(q.path.trim()) };
+    let list = blocking(move || {
+        let mut names: Vec<String> = std::fs::read_dir(&path)?
+            .flatten()
+            .filter(|entry| entry.path().is_dir() && !is_hidden(entry))
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.starts_with(['.', '$']))
+            .collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        let parent = path.parent().map(|p| p.to_string_lossy().into_owned());
+        Ok::<_, std::io::Error>(json!({ "path": path.to_string_lossy(), "parent": parent, "folders": names }))
+    })
+    .await?;
+    list.map(Json).map_err(|_| ApiError::bad_request("bad_folder", "This folder cannot be opened"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NewTerminal {
+    /// An existing space, or none for a new one in `folder`.
+    space: Option<String>,
+    folder: Option<String>,
+    /// None for a plain shell.
+    agent: Option<String>,
+}
+
+async fn start_terminal(State(app): Shared, Json(body): Json<NewTerminal>) -> Reply {
+    let command = body.agent.as_deref().map(|agent| {
+        launch::command_of(agent).ok_or_else(|| ApiError::bad_request("bad_agent", "This agent cannot be started"))
+    });
+    let command = command.transpose()?;
+    let (id, machine, folder) = match body.space {
+        Some(id) => {
+            let known = app.terminals.borrow().spaces.iter().find(|s| s.id == id).cloned();
+            let space = known.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no_space", "This space is gone"))?;
+            let id = space
+                .machine
+                .as_ref()
+                .and_then(|m| id.strip_prefix(&format!("{m}/")).map(str::to_string))
+                .unwrap_or(id);
+            (id, space.machine, space.folder)
+        }
+        None => {
+            (format!("sp{:032x}", rand::random::<u128>()), None, body.folder.unwrap_or_default().trim().to_string())
+        }
+    };
+    if machine.is_none() {
+        let path = PathBuf::from(&folder);
+        if !blocking(move || path.is_absolute() && path.is_dir()).await? {
+            return Err(ApiError::bad_request("bad_folder", "This folder cannot be opened"));
+        }
+    }
+    let argv = command.map(|c| launch::agent_argv(c, machine.as_deref())).unwrap_or_default();
+    let address = hc::start(&argv, machine.as_deref(), &folder, &id).await?;
+    let address =
+        if address.contains('/') { address } else { spaces::qualify(&address, machine.as_deref().unwrap_or("")) };
+    Ok(Json(json!({ "address": address })))
 }
 
 async fn access_settings(State(app): Shared) -> Json<Value> {

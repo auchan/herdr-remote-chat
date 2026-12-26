@@ -37,7 +37,7 @@ function OutgoingView({ address, message }: { address: string; message: Outgoing
       <div className={`${bubble} ${message.state === "sending" ? "opacity-60" : ""}`}>{message.text}</div>
       {message.state === "failed" ?
         <div className="flex flex-wrap items-center justify-end gap-x-3 text-sm text-bad">
-          <span className="flex items-center gap-1.5"><CircleAlert size={14} />{w.notSent(message.error ?? "")}</span>
+          <span className="flex items-center gap-1.5"><CircleAlert size="0.875rem" />{w.notSent(message.error ?? "")}</span>
           <button
             type="button"
             className="min-h-9 font-medium underline underline-offset-2"
@@ -121,7 +121,7 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
           {chat.outgoing.map((message) => <OutgoingView key={message.key} address={terminal.address} message={message} />)}
           {working && !busyInSteps && (
             <div className="flex items-center gap-2 text-sm">
-              <LoaderCircle size={15} className="animate-spin text-faint" />
+              <LoaderCircle size="0.9375rem" className="animate-spin text-faint" />
               <span className="shimmer truncate">{terminal.statusMsg || w.working}</span>
             </div>
           )}
@@ -134,7 +134,7 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
           onClick={toEnd}
           className="absolute bottom-3 left-1/2 grid size-10 -translate-x-1/2 place-items-center rounded-full border border-line bg-raised shadow-md"
         >
-          <ArrowDown size={18} />
+          <ArrowDown size="1.125rem" />
         </button>
       )}
     </div>

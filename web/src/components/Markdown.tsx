@@ -23,7 +23,7 @@ export function CopyButton({ text }: { text: string }) {
         setTimeout(() => setCopied(false), 1500);
       }}
     >
-      {copied ? <Check size={15} /> : <Copy size={15} />}
+      {copied ? <Check size="0.9375rem" /> : <Copy size="0.9375rem" />}
     </button>
   );
 }
@@ -47,7 +47,7 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
         {language || w.text}
         <CopyButton text={code} />
       </div>
-      <pre className="overflow-x-auto px-4 pb-3.5 font-mono text-[13px] leading-[1.6]">
+      <pre className="overflow-x-auto px-4 pb-3.5 font-mono text-[0.8125rem] leading-[1.6]">
         {html === null ? <code>{code}</code> : <code dangerouslySetInnerHTML={{ __html: html }} />}
       </pre>
     </div>

@@ -27,3 +27,15 @@ export function clock(timestamp: string | undefined): string {
   const day = today ? {} : ({ month: "short", day: "numeric" } as const);
   return date.toLocaleString(locale, { ...day, hour: "2-digit", minute: "2-digit" });
 }
+
+/** With the home folder as ~. */
+export const tidyPath = (path: string) => path.replace(/^(\/home\/[^/]+|\/Users\/[^/]+|\/root|[a-z]:\\Users\\[^\\]+)(?=[\\/]|$)/i, "~");
+
+/** Herdr's palette in the order it hands colours out. */
+const MARKS = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
+
+/** A space's colour: the one Herdr gave it, or one by its place in the list. */
+export function markOf(color: string | null, index: number): string {
+  if (color && /^#[0-9a-f]{3,8}$/i.test(color)) return color;
+  return `var(--${color && MARKS.includes(color) ? color : MARKS[index % MARKS.length]})`;
+}

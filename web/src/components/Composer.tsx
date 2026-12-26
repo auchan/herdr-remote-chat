@@ -75,7 +75,7 @@ export function Composer({ terminal }: { terminal: Terminal }) {
             onClick={() => void stop()}
             className="grid size-8 shrink-0 place-items-center rounded-lg bg-fill hover:bg-fill-strong disabled:opacity-40 touch:size-11 touch:rounded-full"
           >
-            <Square size={13} fill="currentColor" />
+            <Square size="0.8125rem" fill="currentColor" />
           </button>
         )}
         {(!working || text.trim()) && (
@@ -87,7 +87,7 @@ export function Composer({ terminal }: { terminal: Terminal }) {
             onClick={submit}
             className="grid size-8 shrink-0 place-items-center rounded-lg bg-fg text-bg disabled:bg-fill-strong disabled:text-faint touch:size-11 touch:rounded-full"
           >
-            <ArrowUp size={17} />
+            <ArrowUp size="1.0625rem" />
           </button>
         )}
       </div>

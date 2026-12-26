@@ -1,3 +1,5 @@
+import type { Arrangement, Space, Terminal } from "./types";
+
 // The tabs of a wide window, and the panes in each: a tree of splits, as in Herdr.
 
 export interface Pane {
@@ -22,6 +24,8 @@ export interface Rect {
 
 export interface Tab {
   id: number;
+  /** Herdr's space; "" for terminals outside of them. */
+  space: string;
   layout: Layout;
   /** A pane's id. */
   focused: number;
@@ -32,12 +36,16 @@ export interface Workspace {
   tabs: Tab[];
   /** A tab's id. */
   active: number;
+  /** The tab last in front in each space. */
+  last: Record<string, number>;
+  /** Terminals that have had their tab. One closed here isn't opened again. */
+  seen: string[];
 }
 /** Where a terminal is dropped on a pane. */
 export type Side = "center" | "left" | "right" | "top" | "bottom";
 
 export const MAX_PANES = 8;
-export const MAX_TABS = 20;
+export const MAX_TABS = 100;
 
 export const panesOf = (layout: Layout): Pane[] => ("children" in layout ? layout.children.flatMap(panesOf) : [layout]);
 
@@ -87,8 +95,10 @@ export function arrange(layout: Layout, rect: Rect = { x: 0, y: 0, w: 1, h: 1 })
   return { panes: [...a.panes, ...b.panes], splits: [[layout, rect], ...a.splits, ...b.splits] };
 }
 
-const newTab = (id: number, address: string | null = null): Tab => ({ id, layout: { id: 1, address }, focused: 1, zoomed: false });
-export const ONE_TAB: Workspace = { tabs: [newTab(1)], active: 1 };
+const newTab = (id: number, space: string, address: string | null = null): Tab =>
+  ({ id, space, layout: { id: 1, address }, focused: 1, zoomed: false });
+const nextId = (tabs: Tab[]) => Math.max(0, ...tabs.map((t) => t.id)) + 1;
+export const ONE_TAB: Workspace = { tabs: [newTab(1, "")], active: 1, last: {}, seen: [] };
 
 export const activeTab = (space: Workspace) => space.tabs.find((t) => t.id === space.active)!;
 export const focusedPane = (tab: Tab) => panesOf(tab.layout).find((p) => p.id === tab.focused)!;
@@ -107,20 +117,37 @@ export const patchTab = (space: Workspace, id: number, patch: Partial<Tab>): Wor
   tabs: space.tabs.map((t) => (t.id === id ? { ...t, ...patch } : t)),
 });
 
-export function addTab(space: Workspace, address: string | null = null): Workspace {
-  const id = Math.max(...space.tabs.map((t) => t.id)) + 1;
-  return { tabs: [...space.tabs, newTab(id, address)], active: id };
+export function selectTab(space: Workspace, id: number): Workspace {
+  const tab = space.tabs.find((t) => t.id === id);
+  return tab ? { ...space, active: id, last: { ...space.last, [tab.space]: id } } : space;
 }
 
-/** Its neighbour comes to the front. The last tab stays, empty. */
+/** A new tab in front, in the space shown or the one given. */
+export function addTab(space: Workspace, address: string | null = null, where = activeTab(space).space): Workspace {
+  const id = nextId(space.tabs);
+  return selectTab({ ...space, tabs: [...space.tabs, newTab(id, where, address)] }, id);
+}
+
+export function selectSpace(space: Workspace, id: string): Workspace {
+  const tabs = space.tabs.filter((t) => t.space === id);
+  const tab = tabs.find((t) => t.id === space.last[id]) ?? tabs[0];
+  return tab ? selectTab(space, tab.id) : addTab(space, null, id);
+}
+
+/** Its neighbour in the space comes to the front. The last one is left empty instead. */
 export function closeTab(space: Workspace, id: number): Workspace {
-  const index = space.tabs.findIndex((t) => t.id === id);
-  const tabs = space.tabs.filter((t) => t.id !== id);
-  if (!tabs.length) return ONE_TAB;
-  return { tabs, active: space.active === id ? (tabs[index] ?? tabs.at(-1)!).id : space.active };
+  const tab = space.tabs.find((t) => t.id === id)!;
+  const here = space.tabs.filter((t) => t.space === tab.space);
+  if (here.length === 1) return patchTab(space, id, newTab(id, tab.space));
+  const index = here.indexOf(tab);
+  const next = here[index + 1] ?? here[index - 1]!;
+  const closed = { ...space, tabs: space.tabs.filter((t) => t.id !== id) };
+  return space.active === id ? selectTab(closed, next.id) : closed;
 }
 
-export function moveTab(space: Workspace, id: number, index: number): Workspace {
+/** Puts a tab where another one is. */
+export function moveTab(space: Workspace, id: number, target: number): Workspace {
+  const index = space.tabs.findIndex((t) => t.id === target);
   const tabs = space.tabs.filter((t) => t.id !== id);
   tabs.splice(index, 0, space.tabs.find((t) => t.id === id)!);
   return { ...space, tabs };
@@ -135,15 +162,17 @@ export function closeIn(space: Workspace, tab: Tab, pane: number): Workspace {
   return patchTab(space, tab.id, { layout, focused, zoomed: false });
 }
 
-/** Brings the terminal to the front where it is open, otherwise shows it in the focused pane. */
-export function reveal(space: Workspace, address: string): Workspace {
+/** Brings the terminal to the front where it is open; otherwise it fills the empty pane in focus, or gets a tab in its space. */
+export function reveal(space: Workspace, address: string, home: string): Workspace {
   const open = findOpen(space, address);
   if (open) {
     const zoomed = open.tab.zoomed && open.tab.focused === open.pane.id;
-    return { ...patchTab(space, open.tab.id, { focused: open.pane.id, zoomed }), active: open.tab.id };
+    return selectTab(patchTab(space, open.tab.id, { focused: open.pane.id, zoomed }), open.tab.id);
   }
-  const tab = activeTab(space);
-  return patchTab(space, tab.id, { layout: showIn(tab.layout, tab.focused, address) });
+  const seen = [...space.seen, address];
+  const free = [activeTab(space), ...space.tabs].find((t) => t.space === home && focusedPane(t).address === null);
+  if (!free) return { ...addTab(space, address, home), seen };
+  return { ...selectTab(patchTab(space, free.id, { layout: showIn(free.layout, free.focused, address) }), free.id), seen };
 }
 
 /** Drops a terminal on a pane of the active tab. An open one moves there; in the center, the two trade places. */
@@ -171,9 +200,66 @@ export function dropOn(space: Workspace, address: string, pane: number, side: Si
 /** Gives the terminal a tab of its own. */
 export function toNewTab(space: Workspace, address: string): Workspace {
   const from = findOpen(space, address);
-  if (from && !("children" in from.tab.layout)) return { ...space, active: from.tab.id };
+  if (from && !("children" in from.tab.layout)) return selectTab(space, from.tab.id);
   if (space.tabs.length >= MAX_TABS) return space;
   return addTab(from ? closeIn(space, from.tab, from.pane.id) : space, address);
+}
+
+/** Herdr's split of any number of terminals as splits of two, without those not `wanted`. */
+export function layoutOf(arrangement: Arrangement, wanted: (address: string) => boolean): Layout | null {
+  let id = 0;
+  const build = (node: Arrangement): Layout | null => {
+    if (typeof node === "string") return wanted(node) ? { id: ++id, address: node } : null;
+    const parts = node.children.flatMap((child, i) => {
+      const layout = build(child);
+      return layout ? [{ layout, weight: node.weights[i] ?? 1 }] : [];
+    });
+    if (!parts.length) return null;
+    return parts.reduceRight((rest, part) => {
+      const weight = part.weight + rest.weight;
+      const ratio = Math.min(0.85, Math.max(0.15, part.weight / weight));
+      return { weight, layout: { id: ++id, dir: node.row ? "row" : "column", ratio, children: [part.layout, rest.layout] } };
+    }).layout;
+  };
+  return build(arrangement);
+}
+
+/** Terminals that ended leave; new ones get tabs, laid out as in Herdr. */
+export function followHerdr(space: Workspace, spaces: Space[], terminals: Terminal[]): Workspace {
+  const live = new Map(terminals.map((t) => [t.address, t]));
+  let next = space;
+  for (const tab of space.tabs) {
+    for (const pane of panesOf(tab.layout)) {
+      if (pane.address !== null && !live.has(pane.address)) next = closeIn(next, next.tabs.find((t) => t.id === tab.id)!, pane.id);
+    }
+  }
+  const taken = new Set([...next.seen, ...next.tabs.flatMap(openAddresses)]);
+  const added: Tab[] = [];
+  const add = (where: string, arrangement: Arrangement) => {
+    const layout = layoutOf(arrangement, (a) => live.has(a) && !taken.has(a));
+    if (!layout || panesOf(layout).length > MAX_PANES) return;
+    const panes = panesOf(layout);
+    for (const p of panes) taken.add(p.address!);
+    const lead = panes.find((p) => live.get(p.address!)!.provider) ?? panes[0]!;
+    added.push({ id: 0, space: where, layout, focused: lead.id, zoomed: false });
+  };
+  for (const { id, tabs } of spaces) for (const tab of tabs) add(id, tab);
+  for (const t of terminals) if (t.space) add(t.space, t.address);
+
+  const known = new Set(spaces.map((s) => s.id));
+  const isEmpty = (t: Tab) => openAddresses(t).length === 0;
+  // An empty tab makes room for the space's first terminal, and goes with its space.
+  const kept = next.tabs.filter((t) => !isEmpty(t) || (known.has(t.space) && !added.some((a) => a.space === t.space && !("children" in t.layout))));
+  const tabs = kept.map((t) => (known.has(t.space) || isEmpty(t) ? t : { ...t, space: live.get(openAddresses(t)[0]!)?.space ?? "" }));
+  let id = nextId(next.tabs);
+  for (const tab of added) if (tabs.length < MAX_TABS) tabs.push({ ...tab, id: id++ });
+  if (!tabs.length) tabs.push(newTab(id, spaces[0]?.id ?? ""));
+  const seen = [...taken].filter((a) => live.has(a)).sort();
+  const same = tabs.length === space.tabs.length && tabs.every((t, i) => t === space.tabs[i]) && seen.join() === space.seen.join();
+  if (same) return space;
+  const where = next.tabs.find((t) => t.id === next.active)?.space;
+  const front = tabs.find((t) => t.id === next.active) ?? tabs.find((t) => t.space === where) ?? tabs[0]!;
+  return selectTab({ ...next, tabs, seen }, front.id);
 }
 
 function validLayout(layout: any): layout is Layout {
@@ -193,11 +279,15 @@ function validLayout(layout: any): layout is Layout {
 /** The saved tabs, or null if they are damaged. */
 export function parseWorkspace(json: string | null): Workspace | null {
   try {
-    const { tabs, active } = JSON.parse(json ?? "null") as Workspace;
+    const { tabs, active, last, seen } = JSON.parse(json ?? "null") as Workspace;
     const ids = new Set(tabs.map((t) => t.id));
     const valid = tabs.length <= MAX_TABS && ids.size === tabs.length && ids.has(active) && tabs.every((t) =>
-      Number.isInteger(t.id) && validLayout(t.layout) && panesOf(t.layout).some((p) => p.id === t.focused));
-    return valid ? { tabs: tabs.map(({ id, layout, focused, zoomed }) => ({ id, layout, focused, zoomed: zoomed === true })), active } : null;
+      Number.isInteger(t.id) && typeof t.space === "string" && validLayout(t.layout) && panesOf(t.layout).some((p) => p.id === t.focused));
+    if (!valid || !Array.isArray(seen) || typeof last !== "object" || !last) return null;
+    return {
+      tabs: tabs.map(({ id, space, layout, focused, zoomed }) => ({ id, space, layout, focused, zoomed: zoomed === true })),
+      active, last, seen: seen.filter((a) => typeof a === "string"),
+    };
   } catch {
     return null;
   }

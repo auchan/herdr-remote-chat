@@ -1,0 +1,74 @@
+//! Starting agents the way Herdr does: in a shell that stays when the agent exits.
+
+use crate::hc;
+use crate::process::Failure;
+use std::time::Duration;
+
+/// The agents whose conversations we can show, and their commands in Herdr's own table.
+pub const AGENTS: [(&str, &[&str]); 3] =
+    [("claude-code", &["claude"]), ("codex", &["codex", "--no-daemon"]), ("antigravity", &["agy"])];
+
+pub fn command_of(agent: &str) -> Option<&'static [&'static str]> {
+    AGENTS.iter().find(|(key, _)| *key == agent).map(|(_, command)| *command)
+}
+
+fn powershell() -> String {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("pwsh.exe"))
+        .find(|exe| exe.is_file())
+        .map_or_else(|| "powershell.exe".into(), |exe| exe.to_string_lossy().into_owned())
+}
+
+/// Runs a fixed script in the person's login shell, whose profile sets up their PATH.
+fn in_shell(posix: &str, fish: &str, args: &[&str]) -> Vec<String> {
+    let script = format!(
+        r#"shell=${{SHELL:-/bin/sh}}
+case "${{shell##*/}}" in
+  fish) exec "$shell" -lic '{fish}' "$shell" "$@" ;;
+  sh|bash|zsh|dash|ksh) exec "$shell" -lic '{posix}' "$shell" "$@" ;;
+  *) exec sh -c '{posix}' sh "$@" ;;
+esac"#
+    );
+    ["sh", "-c", &script, "sh"].iter().chain(args).map(|s| s.to_string()).collect()
+}
+
+fn here_is_windows(machine: Option<&str>) -> bool {
+    cfg!(windows) && machine.is_none()
+}
+
+pub fn agent_argv(command: &[&str], machine: Option<&str>) -> Vec<String> {
+    if here_is_windows(machine) {
+        // The commands are ours and hold nothing to quote. `&` finds npm's .cmd files too.
+        return vec![powershell(), "-NoExit".into(), "-Command".into(), format!("& {}", command.join(" "))];
+    }
+    in_shell(r#""$@"; exec "$0" -li"#, "command $argv[2..]; exec $argv[1] -li", command)
+}
+
+const FOUND: &str = "agent-found:";
+
+/// The agents a machine can start.
+pub async fn installed(machine: Option<&str>) -> Result<Vec<&'static str>, Failure> {
+    let programs = AGENTS.map(|(_, command)| command[0]);
+    let argv = if here_is_windows(machine) {
+        let list = programs.map(|p| format!("'{p}'")).join(",");
+        let script = format!(
+            "foreach($c in @({list})){{ if(Get-Command $c -ErrorAction SilentlyContinue){{ \"{FOUND}$c\" }} }}"
+        );
+        vec![powershell(), "-NoLogo".into(), "-Command".into(), script]
+    } else {
+        let posix = format!(r#"for c; do command -v "$c" >/dev/null 2>&1 && printf "{FOUND}%s\n" "$c"; done; true"#);
+        let fish =
+            format!(r#"for c in $argv[2..]; command -v $c >/dev/null 2>&1; and printf "{FOUND}%s\n" $c; end; true"#);
+        in_shell(&posix, &fish, &programs)
+    };
+    // Run by the core, which knows a PATH newer than the one we started with.
+    let out = hc::exec(&argv, machine, Duration::from_secs(20)).await?;
+    Ok(found_in(&out))
+}
+
+/// A profile may print things of its own around the answer.
+pub fn found_in(out: &str) -> Vec<&'static str> {
+    let found: Vec<&str> = out.split(FOUND).skip(1).filter_map(|s| s.split_whitespace().next()).collect();
+    AGENTS.iter().filter(|(_, command)| found.contains(&command[0])).map(|(key, _)| *key).collect()
+}

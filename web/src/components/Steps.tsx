@@ -34,7 +34,7 @@ export function Diff({ text }: { text: string }) {
   const tone = (line: string) =>
     line.startsWith("+") ? "bg-add" : line.startsWith("-") ? "bg-del" : line.startsWith("@@") || line.startsWith("***") ? "text-faint" : "";
   return (
-    <pre className="max-h-96 overflow-auto rounded-lg border border-line bg-bg py-2 font-mono text-[12.5px] leading-[1.6]">
+    <pre className="max-h-96 overflow-auto rounded-lg border border-line bg-bg py-2 font-mono text-[0.78125rem] leading-[1.6]">
       <div className="w-max min-w-full">
         {text.split("\n").map((line, i) => <div key={i} className={`px-3 ${tone(line)}`}>{line || " "}</div>)}
       </div>
@@ -49,7 +49,7 @@ function Output({ label, text, bad }: { label: string; text: string; bad?: boole
         {label}
         <CopyButton text={text} />
       </div>
-      <pre className="max-h-72 overflow-auto px-3 pb-2.5 font-mono text-[12.5px] leading-[1.55] break-words whitespace-pre-wrap">{text}</pre>
+      <pre className="max-h-72 overflow-auto px-3 pb-2.5 font-mono text-[0.78125rem] leading-[1.55] break-words whitespace-pre-wrap">{text}</pre>
     </div>
   );
 }
@@ -65,13 +65,13 @@ function ToolRow({ tool, running }: { tool: ToolCall; running: boolean }) {
         onClick={() => setOpen(!open)}
         className="flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-muted hover:bg-fill hover:text-fg touch:min-h-10"
       >
-        <Icon size={15} className={`shrink-0 ${tool.isError ? "text-bad" : "text-faint"}`} />
-        <span className={`min-w-0 truncate ${tool.kind === "command" ? "font-mono text-[12.5px]" : ""} ${running ? "shimmer" : ""}`}>
+        <Icon size="0.9375rem" className={`shrink-0 ${tool.isError ? "text-bad" : "text-faint"}`} />
+        <span className={`min-w-0 truncate ${tool.kind === "command" ? "font-mono text-[0.78125rem]" : ""} ${running ? "shimmer" : ""}`}>
           {labelOf(tool)}
         </span>
         {tool.diff && <DiffCount diff={tool.diff} />}
         {tool.isError && <span className="shrink-0 text-xs text-bad">{w.failed}</span>}
-        <ChevronRight size={14} className={`ml-auto shrink-0 text-faint transition-transform ${open ? "rotate-90" : ""}`} />
+        <ChevronRight size="0.875rem" className={`ml-auto shrink-0 text-faint transition-transform ${open ? "rotate-90" : ""}`} />
       </button>
       {open && (
         <div className="space-y-2 py-2 pr-1 pl-2 sm:pl-8">
@@ -97,9 +97,9 @@ function ThinkingRow({ text }: { text: string }) {
         onClick={() => setOpen(!open)}
         className="flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-muted hover:bg-fill hover:text-fg touch:min-h-10"
       >
-        <Brain size={15} className="shrink-0 text-faint" />
+        <Brain size="0.9375rem" className="shrink-0 text-faint" />
         <span className="min-w-0 truncate">{text.replace(/[*#`\s]+/g, " ").trim()}</span>
-        <ChevronRight size={14} className={`ml-auto shrink-0 text-faint transition-transform ${open ? "rotate-90" : ""}`} />
+        <ChevronRight size="0.875rem" className={`ml-auto shrink-0 text-faint transition-transform ${open ? "rotate-90" : ""}`} />
       </button>
       {open && <p className="py-1 pr-2 pl-2 text-sm break-words whitespace-pre-wrap text-muted sm:pl-8">{text}</p>}
     </li>
@@ -126,7 +126,7 @@ export function Steps({ steps, live }: { steps: Step[]; live: boolean }) {
         : <span className="truncate">{summarize(steps)}</span>}
         {diffs.length > 0 && <DiffCount diff={diffs.join("\n")} />}
         {failed && <span className="size-1.5 shrink-0 rounded-full bg-bad" title={w.stepFailed} />}
-        <ChevronRight size={14} className={`shrink-0 text-faint transition-transform ${open ? "rotate-90" : ""}`} />
+        <ChevronRight size="0.875rem" className={`shrink-0 text-faint transition-transform ${open ? "rotate-90" : ""}`} />
       </button>
       {open && (
         <ul className="mt-1 mb-2 ml-2 border-l border-line pl-1.5">

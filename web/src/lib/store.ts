@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from "react";
 import { ApiError, api } from "./api";
 import {
-  activeTab, addTab, closeIn, closeTab, dropOn, focusedPane, MAX_PANES, MAX_TABS, moveTab, ONE_TAB, openAddresses, panesOf,
-  parseWorkspace, patchTab, resizeSplit, reveal, type Side, type Split, splitPane, type Tab, toNewTab, type Workspace,
+  activeTab, closeIn, closeTab, dropOn, focusedPane, followHerdr, MAX_PANES, moveTab, ONE_TAB, openAddresses,
+  panesOf, parseWorkspace, patchTab, resizeSplit, reveal, selectSpace, selectTab, type Side, type Split, splitPane, type Tab,
+  toNewTab, type Workspace,
 } from "./panes";
 import { mergeMessages } from "./turns";
-import type { AccessStatus, ChatUpdate, Message, Position, SyncUpdate, Terminal } from "./types";
+import type { AccessStatus, ChatUpdate, Message, Position, Space, SyncUpdate, Terminal } from "./types";
 
 export interface Outgoing {
   key: number;
@@ -31,6 +32,7 @@ type Connection = "connecting" | "online" | "offline" | "login" | "gateway";
 interface State {
   connection: Connection;
   terminals: Terminal[] | null;
+  spaces: Space[];
   coreError: string | null;
   access: AccessStatus | null;
   /** Kept for every terminal seen, so that switching back is instant. */
@@ -41,6 +43,8 @@ interface State {
   /** Room for the list and panes next to each other. */
   wide: boolean;
   space: Workspace;
+  /** To open once Herdr lists it. */
+  opening: string | null;
 }
 
 const EMPTY_CHAT: Chat = { epoch: "", rev: 0, match: null, more: false, messages: [], screen: null, outgoing: [] };
@@ -50,6 +54,7 @@ const wideScreen = matchMedia("(min-width: 768px)");
 let state: State = {
   connection: "connecting",
   terminals: null,
+  spaces: [],
   coreError: null,
   access: null,
   chats: {},
@@ -57,6 +62,7 @@ let state: State = {
   asTerminal: [],
   wide: wideScreen.matches,
   space: ONE_TAB,
+  opening: null,
 };
 const listeners = new Set<() => void>();
 let revisions = { agents: 0, access: 0 };
@@ -91,7 +97,10 @@ const same = (a: string, b: string) => a.replace(/\s+/g, "") === b.replace(/\s+/
 function applyUpdate(update: SyncUpdate) {
   if (update.agents) {
     revisions.agents = update.agents.rev;
-    set({ terminals: update.agents.terminals, coreError: update.agents.error });
+    const { terminals, spaces, error } = update.agents;
+    set({ terminals, spaces, coreError: error });
+    // While Herdr can't be reached the list may be empty; that closes nothing.
+    if (!error) settle();
   }
   if (update.access) {
     revisions.access = update.access.rev;
@@ -207,16 +216,46 @@ function show(patch: Partial<Pick<State, "space" | "selected" | "wide">>) {
   if (shown.join("\n") !== before) resync();
 }
 
-const showSelected = (selected: string | null) => (selected ? { selected, space: reveal(state.space, selected) } : { selected });
+const spaceOf = (address: string) => state.terminals?.find((t) => t.address === address)?.space ?? "";
+const showSelected = (selected: string | null) =>
+  selected ? { selected, space: reveal(state.space, selected, spaceOf(selected)) } : { selected };
+
+/** Brings the tabs in line with the terminals there are. */
+function settle() {
+  const { terminals, spaces, opening } = state;
+  if (!terminals) return;
+  const found = opening !== null && terminals.some((t) => t.address === opening);
+  if (found) set({ opening: null });
+  if (!state.wide) {
+    if (found) openTerminal(opening);
+    return;
+  }
+  const before = found ? reveal(state.space, opening, spaceOf(opening)) : state.space;
+  const space = followHerdr(before, spaces, terminals);
+  if (space !== state.space) show({ space });
+}
+
+export const frontTab = (id: number) => show({ space: selectTab(state.space, id) });
+export const frontSpace = (id: string) => show({ space: selectSpace(state.space, id) });
+export const removeTab = (id: number) => show({ space: closeTab(state.space, id) });
+export const reorderTab = (id: number, target: number) => show({ space: moveTab(state.space, id, target) });
+export const openInNewTab = (address: string) => show({ space: toNewTab(state.space, address) });
+
+/** Opens a terminal that was just started, as soon as it is listed. */
+export function openWhenListed(address: string) {
+  set({ opening: address });
+  settle();
+}
 
 function followUrl() {
   const selected = addressInUrl();
   if (selected !== state.selected) show(showSelected(selected));
 }
 window.addEventListener("popstate", followUrl);
-wideScreen.addEventListener("change", () =>
-  show({ wide: wideScreen.matches, ...showSelected(state.selected) }),
-);
+wideScreen.addEventListener("change", () => {
+  show({ wide: wideScreen.matches, ...showSelected(state.selected) });
+  settle();
+});
 
 export function openTerminal(address: string) {
   // From the list on a phone, add a step to go back from; otherwise stay one step deep.
@@ -260,14 +299,6 @@ export const toggleZoom = (id: number) => showTab({ focused: id, zoomed: !active
 export const resizePanes = (split: number, ratio: number) =>
   showTab({ layout: resizeSplit(activeTab(state.space).layout, split, ratio) });
 export const dropTerminal = (address: string, pane: number, side: Side) => show({ space: dropOn(state.space, address, pane, side) });
-
-export const selectTab = (id: number) => show({ space: { ...state.space, active: id } });
-export const removeTab = (id: number) => show({ space: closeTab(state.space, id) });
-export const reorderTab = (id: number, index: number) => show({ space: moveTab(state.space, id, index) });
-export const openInNewTab = (address: string) => show({ space: toNewTab(state.space, address) });
-export function openTab() {
-  if (state.space.tabs.length < MAX_TABS) show({ space: addTab(state.space) });
-}
 
 export function setTerminalView(address: string, on: boolean) {
   const others = state.asTerminal.filter((a) => a !== address);
@@ -330,6 +361,9 @@ export async function start() {
   }
   const space = parseWorkspace(sessionStorage.getItem(SAVED) ?? localStorage.getItem(SAVED)) ?? ONE_TAB;
   state = { ...state, space };
-  show(showSelected(addressInUrl()));
+  const selected = addressInUrl();
+  // Its space is known once the terminals are.
+  if (state.wide) state = { ...state, opening: selected };
+  show(state.wide ? {} : { selected });
   resync();
 }

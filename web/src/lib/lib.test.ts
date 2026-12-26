@@ -1,14 +1,15 @@
 import { expect, test } from "vitest";
+import { markOf, tidyPath } from "./format";
 import { describe, en, wordsFor, zh } from "./i18n";
 import {
-  activeTab, addTab, arrange, closeIn, closePane, closeTab, dropOn, type Layout, moveTab, ONE_TAB, openAddresses, panesOf,
-  parseWorkspace, resizeSplit, reveal, showIn, splitPane, toNewTab,
+  activeTab, addTab, arrange, closeIn, closePane, closeTab, dropOn, followHerdr, type Layout, layoutOf, moveTab, ONE_TAB, openAddresses, panesOf,
+  parseWorkspace, resizeSplit, reveal, selectSpace, showIn, splitPane, toNewTab,
 } from "./panes";
 
 const ONE_PANE: Layout = { id: 1, address: null };
 import { findPrompt } from "./prompt";
 import { countDiff, mergeMessages, summarize, toTurns } from "./turns";
-import type { Message, ToolCall } from "./types";
+import type { Message, Space, Terminal, ToolCall } from "./types";
 
 const tool = (over: Partial<ToolCall>): ToolCall => ({ id: "x", name: "Bash", kind: "command", isError: false, ...over });
 const say = (id: number, text: string): Message => ({ id, role: "assistant", text });
@@ -103,13 +104,13 @@ test("panes split, close, resize and fill the window", () => {
   expect(panesOf(layout).reduce((sum, p) => sum + at[p.id]!.w * at[p.id]!.h, 0)).toBeCloseTo(1);
   expect(panesOf(closePane(layout, right)).map((p) => p.id)).toEqual([1, below]);
   expect(closePane(ONE_PANE, 1)).toEqual(ONE_PANE);
-  const space = { tabs: [{ id: 1, layout, focused: 1, zoomed: false }], active: 1 };
+  const space = { tabs: [{ id: 1, space: "s", layout, focused: 1, zoomed: false }], active: 1, last: { s: 1 }, seen: ["a"] };
   expect(parseWorkspace(JSON.stringify(space))).toEqual(space);
 });
 
 test("damaged saved tabs are ignored", () => {
   const twice = { id: 3, dir: "row", ratio: 0.5, children: [ONE_PANE, ONE_PANE] };
-  const tab = (over: object) => JSON.stringify({ tabs: [{ id: 1, layout: ONE_PANE, focused: 1, zoomed: false, ...over }], active: 1 });
+  const tab = (over: object) => JSON.stringify({ tabs: [{ id: 1, space: "", layout: ONE_PANE, focused: 1, zoomed: false, ...over }], active: 1, last: {}, seen: [] });
   expect(parseWorkspace(tab({}))).toEqual(ONE_TAB);
   const bad = [null, "", "{", "[]", '{"tabs":[],"active":1}', tab({ layout: twice }), tab({ focused: 9 }), tab({ id: 2 })];
   for (const json of bad) expect(parseWorkspace(json)).toBeNull();
@@ -117,7 +118,7 @@ test("damaged saved tabs are ignored", () => {
 
 test("a terminal is open once, wherever it is dropped", () => {
   const shown = (s: typeof ONE_TAB) => s.tabs.map((t) => openAddresses(t).join());
-  let space = dropOn(reveal(ONE_TAB, "a"), "b", 1, "left");
+  let space = dropOn(reveal(ONE_TAB, "a", ""), "b", 1, "left");
   expect(shown(space)).toEqual(["b,a"]);
   space = dropOn(space, "b", 1, "center");
   expect(shown(space)).toEqual(["a,b"]);
@@ -128,14 +129,60 @@ test("a terminal is open once, wherever it is dropped", () => {
   expect(shown(dropOn(space, "b", 1, "center"))).toEqual(["a", "b"]);
   expect(shown(dropOn(addTab(space), "b", 1, "center"))).toEqual(["a", "b"]);
   expect(dropOn(space, "a", 1, "left")).toBe(space);
-  expect(reveal(space, "b").active).toBe(1);
+  expect(reveal(space, "b", "").active).toBe(1);
 });
 
 test("tabs close and move", () => {
-  const space = toNewTab(toNewTab(reveal(ONE_TAB, "a"), "b"), "c");
+  const space = toNewTab(toNewTab(reveal(ONE_TAB, "a", ""), "b"), "c");
   expect(closeTab(space, 3).active).toBe(2);
   expect(closeTab(space, 1).active).toBe(3);
-  expect(moveTab(space, 3, 0).tabs.map((t) => t.id)).toEqual([3, 1, 2]);
+  expect(moveTab(space, 3, 1).tabs.map((t) => t.id)).toEqual([3, 1, 2]);
   expect(closeIn(space, activeTab(space), 1).tabs).toHaveLength(2);
   expect(closeTab(ONE_TAB, 1)).toEqual(ONE_TAB);
+});
+
+const terminal = (address: string, space: string | null, provider: Terminal["provider"] = "codex") =>
+  ({ address, space, provider, title: address, cwd: "/w" }) as Terminal;
+const spaceOf = (id: string, tabs: Space["tabs"]): Space => ({ id, name: id, machine: null, folder: "/w", color: null, tabs });
+const shown = (s: typeof ONE_TAB) => s.tabs.map((t) => `${t.space}:${openAddresses(t).join()}`);
+
+test("each space has Herdr's tabs, and follows what starts and ends there", () => {
+  const split = { row: true, children: ["sh", "a", "gone"], weights: [1, 3, 1] };
+  const spaces = [spaceOf("x", [split, "b"]), spaceOf("y", ["c"])];
+  const all = [terminal("sh", "x", null), terminal("a", "x"), terminal("b", "x"), terminal("c", "y"), terminal("loose", "y")];
+  let space = followHerdr(ONE_TAB, spaces, all);
+  expect(shown(space)).toEqual(["x:sh,a", "x:b", "y:c", "y:loose"]);
+  // The agent leads, not the shell beside it.
+  expect(openAddresses(activeTab(space))).toEqual(["sh", "a"]);
+  expect(panesOf(activeTab(space).layout).find((p) => p.id === activeTab(space).focused)?.address).toBe("a");
+  expect(followHerdr(space, spaces, all)).toBe(space);
+
+  // Closed here, it stays closed, also after a restart; opened again, it is back in its space.
+  space = closeTab(space, space.tabs[1]!.id);
+  space = followHerdr(parseWorkspace(JSON.stringify(space))!, spaces, all);
+  expect(shown(space)).toEqual(["x:sh,a", "y:c", "y:loose"]);
+  space = reveal(selectSpace(space, "y"), "b", "x");
+  expect([activeTab(space).space, openAddresses(activeTab(space))]).toEqual(["x", ["b"]]);
+  // Coming back to a space brings back its last tab.
+  expect(openAddresses(activeTab(selectSpace(selectSpace(space, "y"), "x")))).toEqual(["b"]);
+
+  // Ended terminals leave, a space that is gone goes, a new one arrives.
+  space = followHerdr(space, [spaceOf("x", ["b"]), spaceOf("z", ["n"])], [terminal("b", "x"), terminal("n", "z")]);
+  expect(shown(space)).toEqual(["x:b", "z:n"]);
+  // The last terminal of a space leaves an empty tab, which the next one fills.
+  space = followHerdr(space, [spaceOf("x", []), spaceOf("z", ["n"])], [terminal("n", "z")]);
+  expect(shown(space)).toEqual(["x:", "z:n"]);
+  space = followHerdr(space, [spaceOf("x", ["m"]), spaceOf("z", ["n"])], [terminal("n", "z"), terminal("m", "x")]);
+  expect(shown(space).toSorted()).toEqual(["x:m", "z:n"]);
+  expect(activeTab(space).space).toBe("x");
+});
+
+test("a split of three keeps its proportions", () => {
+  const layout = layoutOf({ row: true, children: ["a", "b", "c"], weights: [1, 1, 2] }, () => true)!;
+  expect(arrange(layout).panes.map(([p, r]) => [p.address, r.x, r.w])).toEqual([["a", 0, 0.25], ["b", 0.25, 0.25], ["c", 0.5, 0.5]].map(([a, x, w]) => [a, expect.closeTo(x as number), expect.closeTo(w as number)]));
+});
+
+test("paths are short and space colours valid", () => {
+  expect(["C:\\Users\\me\\x", "/home/me", "/Users/me/a", "/homely/me"].map(tidyPath)).toEqual(["~\\x", "~", "~/a", "/homely/me"]);
+  expect([markOf("ansi4", 0), markOf("#ff0000", 0), markOf(null, 1), markOf("url(x)", 6)]).toEqual(["var(--ansi4)", "#ff0000", "var(--ansi3)", "var(--ansi6)"]);
 });

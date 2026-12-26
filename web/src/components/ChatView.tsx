@@ -2,7 +2,7 @@ import { ChevronLeft, Columns2, History, Maximize2, MessageSquareText, Minimize2
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, api } from "../lib/api";
 import { dragTerminal } from "../lib/drag";
-import { projectOf } from "../lib/format";
+import { projectOf, providerName, tidyPath } from "../lib/format";
 import { w } from "../lib/i18n";
 import { activeTab, MAX_PANES, panesOf } from "../lib/panes";
 import { closeTerminal, removePane, setTerminalView, splitFrom, toggleZoom, useChat, useStore } from "../lib/store";
@@ -32,7 +32,7 @@ function ScreenView({ text }: { text: string | null }) {
     >
       {text === null ?
         <p className="p-6 text-sm text-faint">{w.readingTerminal}</p>
-      : <pre className="w-max min-w-full px-4 py-4 font-mono text-xs leading-[1.45] @xl:px-6">{text || w.blank}</pre>}
+      : <pre className="w-max min-w-full px-4 py-4 font-mono text-[length:var(--screen-size)] leading-(--screen-line) font-(--screen-weight) @xl:px-6">{text || w.blank}</pre>}
     </div>
   );
 }
@@ -41,16 +41,16 @@ function ScreenView({ text }: { text: string | null }) {
 export function PaneButtons({ id }: { id: number }) {
   const { layout, zoomed } = useStore((s) => activeTab(s.space));
   const count = panesOf(layout).length;
-  const empty = useStore((s) => s.space.tabs.length === 1) && "address" in layout && layout.address === null;
+  const empty = useStore((s) => s.space.tabs.filter((t) => t.space === activeTab(s.space).space).length === 1) && "address" in layout && layout.address === null;
   const full = count >= MAX_PANES;
   return (
     <>
-      <PaneButton label={w.splitRight} className="hidden @sm:grid" disabled={full} onClick={() => splitFrom(id, "row")}><Columns2 size={14} /></PaneButton>
-      <PaneButton label={w.splitDown} className="hidden @sm:grid" disabled={full} onClick={() => splitFrom(id, "column")}><Rows2 size={14} /></PaneButton>
+      <PaneButton label={w.splitRight} className="hidden @sm:grid" disabled={full} onClick={() => splitFrom(id, "row")}><Columns2 size="0.875rem" /></PaneButton>
+      <PaneButton label={w.splitDown} className="hidden @sm:grid" disabled={full} onClick={() => splitFrom(id, "column")}><Rows2 size="0.875rem" /></PaneButton>
       {count > 1 && (
-        <PaneButton label={zoomed ? w.unzoom : w.zoom} onClick={() => toggleZoom(id)}>{zoomed ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</PaneButton>
+        <PaneButton label={zoomed ? w.unzoom : w.zoom} onClick={() => toggleZoom(id)}>{zoomed ? <Minimize2 size="0.875rem" /> : <Maximize2 size="0.875rem" />}</PaneButton>
       )}
-      {!empty && <PaneButton label={w.closePane} onClick={() => removePane(id)}><X size={15} /></PaneButton>}
+      {!empty && <PaneButton label={w.closePane} onClick={() => removePane(id)}><X size="0.9375rem" /></PaneButton>}
     </>
   );
 }
@@ -58,9 +58,14 @@ export function PaneButtons({ id }: { id: number }) {
 const PaneButton = ({ className = "", ...props }: React.ComponentProps<typeof IconButton>) => (
   <IconButton
     {...props}
-    className={`size-7! touch:size-10! ${className}`}
+    className={`size-6! rounded-md! touch:size-10! ${className}`}
   />
 );
+
+function ZoomChip() {
+  const { layout, zoomed } = useStore((s) => activeTab(s.space));
+  return zoomed && <span className="shrink-0 rounded bg-accent/15 px-1.5 text-[0.65625rem] font-medium text-accent">{w.zoomed(panesOf(layout).length)}</span>;
+}
 
 /** One terminal, in a pane or, without one, filling a phone's screen. */
 export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number }) {
@@ -87,7 +92,7 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
   };
 
   const ToolButton = pane === undefined ? IconButton : PaneButton;
-  const size = pane === undefined ? 18 : 14;
+  const size = pane === undefined ? "1.125rem" : "0.875rem";
   const tools = (
     <>
       {terminal.provider && !terminal.remote && (
@@ -105,24 +110,29 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
     <div className="@container flex h-full min-w-0 flex-col">
       {pane === undefined ?
         <header className="flex items-center gap-1 border-b border-line px-2 pt-[max(0.375rem,env(safe-area-inset-top))] pb-1.5">
-          <IconButton label={w.back} onClick={closeTerminal}><ChevronLeft size={22} /></IconButton>
+          <IconButton label={w.back} onClick={closeTerminal}><ChevronLeft size="1.375rem" /></IconButton>
           <div className="min-w-0 flex-1 leading-tight">
-            <h1 className="truncate text-[15px] font-semibold">{terminal.title}</h1>
-            <p className="flex items-center gap-1.5 text-[12.5px] text-muted">
+            <h1 className="truncate text-[0.9375rem] font-semibold">{terminal.title}</h1>
+            <p className="flex items-center gap-1.5 text-[0.78125rem] text-muted">
               <ProviderIcon provider={terminal.provider} className="size-3.5" />
               <span className="truncate">{projectOf(terminal)}</span>
             </p>
           </div>
           {tools}
         </header>
-      : <header {...dragTerminal(address)} className="flex h-9 shrink-0 items-center gap-2 border-b border-line pr-1.5 pl-2.5 text-[12.5px] touch:h-12">
-          <ProviderIcon provider={terminal.provider} className="size-3.5" />
-          <h1 className="min-w-0 truncate font-medium">{terminal.title}</h1>
-          <span className="hidden min-w-0 flex-1 truncate text-faint @md:block" title={terminal.cwd}>{terminal.cwd || projectOf(terminal)}</span>
-          <span className="ml-auto flex shrink-0 items-center">
-            <span className="mr-1"><StatusMark terminal={terminal} /></span>
-            {/* As in Herdr, on the pane in use and the one under the pointer. */}
-            <span className="hidden group-hover/pane:flex group-data-active/pane:flex touch:flex">
+      : <header {...dragTerminal(address)} title={terminal.title} className="flex h-8 shrink-0 items-center gap-2 px-3.5 text-[0.78125rem] touch:h-12">
+          <ProviderIcon provider={terminal.provider} className="size-3.5 opacity-60 group-data-active/pane:opacity-100" />
+          <h1 className="shrink-0 font-medium text-muted group-data-active/pane:text-fg">{providerName(terminal.provider)}</h1>
+          <span className="min-w-0 truncate text-faint" title={terminal.cwd}>
+            {tidyPath(terminal.cwd) || projectOf(terminal)}{terminal.branch && ` · ${terminal.branch}`}
+          </span>
+          <ZoomChip />
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
+            {blocked ?
+              <span className="flex h-[1.125rem] items-center rounded-full bg-blocked/10 px-2 text-[0.65625rem] font-semibold text-blocked">{w.needsYou}</span>
+            : <StatusMark terminal={terminal} />}
+            {/* As in Herdr, on the pane under the pointer. */}
+            <span className="flex opacity-0 not-group-hover/pane:not-focus-within:w-0 group-hover/pane:opacity-100 focus-within:opacity-100 touch:w-auto! touch:opacity-100">
               {tools}
               <PaneButtons id={pane} />
             </span>
@@ -130,12 +140,12 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
         </header>}
 
       {chat.match === "directory" && !terminalView && (
-        <button type="button" onClick={() => setPicking(true)} className="border-b border-line bg-warn-fill px-4 py-2 text-left text-[13px] text-warn @xl:px-6">
+        <button type="button" onClick={() => setPicking(true)} className="border-b border-line bg-warn-fill px-4 py-2 text-left text-[0.8125rem] text-warn @xl:px-6">
           {w.guessedSession}
         </button>
       )}
       {!loading && !hasSession && terminal.provider && (
-        <p className="border-b border-line bg-fill px-4 py-2 text-[13px] text-muted @xl:px-6">
+        <p className="border-b border-line bg-fill px-4 py-2 text-[0.8125rem] text-muted @xl:px-6">
           {terminal.remote ? w.remoteScreen : w.noSession}
         </p>
       )}

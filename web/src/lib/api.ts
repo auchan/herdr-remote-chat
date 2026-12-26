@@ -1,5 +1,5 @@
 import { describe, w } from "./i18n";
-import type { AccessSettings, AccessStatus, Message, Position, SessionSummary, SyncUpdate } from "./types";
+import type { AccessSettings, AccessStatus, Message, Position, Provider, SessionSummary, SyncUpdate } from "./types";
 
 /** `unauthorized`: log in to the bridge. `gateway`: the login in front of it (Cloudflare Access) expired. */
 export class ApiError extends Error {
@@ -49,6 +49,10 @@ export const api = {
   send: (address: string, text: string) => post("/api/send", { address, text }),
   keys: (address: string, keys: string[], expect: string[] = []) => post("/api/keys", { address, keys, expect }),
   interrupt: (address: string) => post("/api/interrupt", { address }),
+  agents: (machine: string | null) => get<{ installed: Provider[] }>("/api/agents", machine ? { machine } : {}),
+  folders: (path: string) => get<{ path: string; parent: string | null; folders: string[] }>("/api/folders", { path }),
+  startTerminal: (where: { space: string } | { folder: string }, agent: Provider | null) =>
+    post<{ address: string }>("/api/terminals", { ...where, agent }),
   accessSettings: () => get<AccessSettings>("/api/access"),
   saveAccess: (settings: Omit<AccessSettings, "hasTunnelToken" | "saved"> & { tunnelToken?: string }) =>
     request<AccessSettings>("PUT", "/api/access", settings),

@@ -49,7 +49,7 @@ async fn run() -> Result<(), String> {
         .map_err(|e| format!("cannot listen on {host}:{port}: {e}"))?;
 
     let app = App::new(token, port, home, &data_dir, config.clone());
-    tokio::spawn(hc::watch_terminals(app.terminals.clone()));
+    tokio::spawn(hc::watch_terminals(app.terminals.clone(), app.home.clone()));
     if config.auto_start && config.access_mode != AccessMode::Off {
         let app = app.clone();
         tokio::spawn(async move { app.access.start(&config).await });

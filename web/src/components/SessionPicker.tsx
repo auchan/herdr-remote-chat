@@ -37,7 +37,7 @@ export function SessionPicker({ terminal, match, onClose }: { terminal: Terminal
                 <span className="block truncate text-sm font-medium">{s.title ?? w.untitled}</span>
                 <span className="block truncate text-xs text-faint">{timeAgo(s.mtimeMs)} · {s.id.slice(0, 8)}</span>
               </span>
-              {s.filePath === data.current && <Check size={16} aria-label={w.showing} />}
+              {s.filePath === data.current && <Check size="1rem" aria-label={w.showing} />}
             </button>
           </li>
         ))}

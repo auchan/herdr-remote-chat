@@ -1,9 +1,11 @@
 //! herdr-core, through its `hc` command.
 
 use crate::process::{self, Failure};
+use crate::spaces::{self, Documents, Space};
 use serde::Serialize;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -31,6 +33,10 @@ pub struct Terminal {
     pub status_ms: Option<u64>,
     pub title: String,
     pub cwd: String,
+    /// Herdr's space it belongs to, see [`Space::id`].
+    pub space: Option<String>,
+    /// Checked out in `cwd`; only known on this computer.
+    pub branch: Option<String>,
     #[serde(skip)]
     pub pid: Option<u32>,
     #[serde(skip)]
@@ -42,6 +48,7 @@ pub struct Snapshot {
     /// Increases with every change, and across restarts of the bridge.
     pub rev: u64,
     pub terminals: Vec<Terminal>,
+    pub spaces: Vec<Space>,
     pub error: Option<String>,
 }
 
@@ -98,6 +105,9 @@ pub fn terminal_from(record: &Value) -> Option<Terminal> {
         (None, _) => "shell",
     };
     Some(Terminal {
+        space: text("/labels/herdr.space")
+            .map(|id| spaces::qualify(id, address.split_once('/').map_or("", |(machine, _)| machine))),
+        branch: None,
         remote: address.contains('/'),
         address,
         status: status.to_string(),
@@ -112,7 +122,7 @@ pub fn terminal_from(record: &Value) -> Option<Terminal> {
     })
 }
 
-type Records = BTreeMap<String, Map<String, Value>>;
+pub type Records = BTreeMap<String, Map<String, Value>>;
 
 pub fn terminals_of(records: &Records) -> Vec<Terminal> {
     let mut list: Vec<Terminal> = records.values().filter_map(|r| terminal_from(&Value::Object(r.clone()))).collect();
@@ -126,6 +136,8 @@ pub enum Applied {
     Changed,
     /// The event doesn't carry enough to update in place.
     NeedsSnapshot,
+    /// Herdr rearranged its spaces.
+    Spaces,
 }
 
 /// Apply one line of `hc events --json` to the known terminals.
@@ -147,7 +159,8 @@ pub fn apply_event(records: &mut Records, line: &Value) -> Applied {
     let params = &line["params"];
     let known = params["terminal"].as_str().and_then(|address| records.get_mut(address));
     match (params["type"].as_str(), known, params["data"].as_object()) {
-        (Some("doc" | "size"), _, _) => Applied::Nothing,
+        (Some("doc"), _, _) => Applied::Spaces,
+        (Some("size"), _, _) => Applied::Nothing,
         (Some("status" | "turn" | "title" | "labels"), Some(record), Some(data)) => {
             record.extend(data.clone());
             Applied::Changed
@@ -157,10 +170,12 @@ pub fn apply_event(records: &mut Records, line: &Value) -> Applied {
 }
 
 /// Follows `hc events` for as long as the bridge runs.
-pub async fn watch_terminals(tx: watch::Sender<Snapshot>) {
+pub async fn watch_terminals(tx: watch::Sender<Snapshot>, home: PathBuf) {
+    // Read on the side: a machine that is away takes its time to say so.
+    let documents = watch::Sender::new(Documents::new());
     loop {
         // Ok means a fresh snapshot is due: reconnect at once.
-        if let Err(message) = follow(&tx).await {
+        if let Err(message) = follow(&tx, &documents, &home).await {
             tx.send_if_modified(|s| {
                 let changed = s.error.as_ref() != Some(&message);
                 if changed {
@@ -174,41 +189,83 @@ pub async fn watch_terminals(tx: watch::Sender<Snapshot>) {
     }
 }
 
-async fn follow(tx: &watch::Sender<Snapshot>) -> Result<(), String> {
+/// What the records and documents add up to. Reads files.
+fn snapshot(records: &Records, documents: &Documents, home: &Path) -> (Vec<Terminal>, Vec<Space>) {
+    let mut terminals = terminals_of(records);
+    let mut branches: BTreeMap<String, Option<String>> = BTreeMap::new();
+    // Network folders may hang.
+    for t in terminals.iter_mut().filter(|t| !t.remote && !t.cwd.is_empty() && !t.cwd.starts_with(r"\\")) {
+        t.branch = branches.entry(t.cwd.clone()).or_insert_with(|| spaces::branch_of(Path::new(&t.cwd))).clone();
+    }
+    (terminals, spaces::spaces_of(documents, records, &spaces::saved_colors(home)))
+}
+
+async fn follow(tx: &watch::Sender<Snapshot>, documents: &watch::Sender<Documents>, home: &Path) -> Result<(), String> {
     /// Foreground programs change without an event, so start over now and then (about 20 ms).
     const RESNAPSHOT: Duration = Duration::from_secs(30);
 
-    let mut cmd = hc_command();
+    let mut cmd = command();
     cmd.args(["events", "--json"]).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = cmd.spawn().map_err(|e| format!("cannot run hc: {e}"))?;
     let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
     let started = tokio::time::Instant::now();
     let mut records = Records::new();
     let mut connected = false;
+    let mut spaces_read = documents.subscribe();
+    let read_spaces = |records: &Records| {
+        let here = std::iter::once(String::new());
+        let others = records.keys().filter_map(|a| Some(a.split_once('/')?.0.to_string()));
+        let machines: BTreeSet<String> = here.chain(others).collect();
+        let documents = documents.clone();
+        tokio::spawn(async move {
+            let read = spaces::read_documents(machines.into_iter().collect()).await;
+            // Keep what is known of a machine that didn't answer.
+            documents.send_if_modified(|known| {
+                let mut next = known.clone();
+                next.extend(read);
+                let changed = next != *known;
+                *known = next;
+                changed
+            });
+        });
+    };
 
     loop {
         let limit = if connected { RESNAPSHOT.saturating_sub(started.elapsed()) } else { Duration::from_secs(10) };
-        let line = match timeout(limit, lines.next_line()).await {
-            Ok(Ok(Some(line))) => line,
-            Err(_) if connected => return Ok(()),
-            Err(_) => return Err("it does not respond".into()),
-            Ok(_) => return Err("the connection was lost".into()),
+        let applied = tokio::select! {
+            _ = spaces_read.changed(), if connected => Applied::Changed,
+            line = timeout(limit, lines.next_line()) => {
+                let line = match line {
+                    Ok(Ok(Some(line))) => line,
+                    Err(_) if connected => return Ok(()),
+                    Err(_) => return Err("it does not respond".into()),
+                    Ok(_) => return Err("the connection was lost".into()),
+                };
+                let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
+                apply_event(&mut records, &event)
+            }
         };
-        let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
-        match apply_event(&mut records, &event) {
+        match applied {
             Applied::Nothing => {}
+            Applied::Spaces => read_spaces(&records),
             Applied::NeedsSnapshot => {
                 // Give a burst of changes a moment to settle.
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 return Ok(());
             }
             Applied::Changed => {
-                connected = true;
-                let terminals = terminals_of(&records);
+                if !connected {
+                    connected = true;
+                    read_spaces(&records);
+                }
+                let known = spaces_read.borrow_and_update().clone();
+                let (seen, home) = (records.clone(), home.to_path_buf());
+                let work = tokio::task::spawn_blocking(move || snapshot(&seen, &known, &home));
+                let Ok((terminals, spaces)) = work.await else { continue };
                 tx.send_if_modified(|s| {
-                    let changed = s.terminals != terminals || s.error.is_some();
+                    let changed = s.terminals != terminals || s.spaces != spaces || s.error.is_some();
                     if changed {
-                        *s = Snapshot { rev: s.rev + 1, terminals, error: None };
+                        *s = Snapshot { rev: s.rev + 1, terminals, spaces, error: None };
                     }
                     changed
                 });
@@ -219,14 +276,14 @@ async fn follow(tx: &watch::Sender<Snapshot>) -> Result<(), String> {
 
 /// Started from a Herdr terminal, we inherit its identity, and hc would present what the user
 /// sends as a message from that terminal's agent.
-fn hc_command() -> tokio::process::Command {
+pub fn command() -> tokio::process::Command {
     let mut cmd = process::command("hc");
     cmd.env_remove("HC_TERMINAL_ID");
     cmd
 }
 
 async fn hc(args: &[&str], timeout: Duration) -> Result<String, Failure> {
-    let mut cmd = hc_command();
+    let mut cmd = command();
     cmd.args(args);
     process::run(cmd, timeout).await
 }
@@ -254,4 +311,28 @@ pub async fn send_keys(address: &str, keys: &[String]) -> Result<(), Failure> {
 pub async fn interrupt(address: &str) -> Result<(), Failure> {
     // hc itself watches for an effect for the given time before it answers.
     hc(&["interrupt", "--timeout", "5", "--", address], Duration::from_secs(12)).await.map(drop)
+}
+
+/// Starts a terminal in one of Herdr's spaces and returns its address. The desktop app picks it up
+/// by the label, now or when it next starts.
+pub async fn start(argv: &[String], machine: Option<&str>, folder: &str, space: &str) -> Result<String, Failure> {
+    let label = format!("herdr.space={space}");
+    let mut args = vec!["run", "--bg", "--json", "--keep", "--no-parent", "--label", &label, "--label", "herdr.seen=0"];
+    args.extend(["--cwd", folder]);
+    args.extend(machine.iter().flat_map(|m| ["--on", m]));
+    args.push("--");
+    args.extend(argv.iter().map(String::as_str));
+    let out = hc(&args, Duration::from_secs(20)).await?;
+    let started: Value = serde_json::from_str(&out).unwrap_or_default();
+    let address = started["address"].as_str().or(started["terminal"].as_str());
+    Ok(address.ok_or_else(|| format!("hc did not say what it started. {}", out.trim()))?.to_string())
+}
+
+/// Runs a command to its end, without a terminal.
+pub async fn exec(argv: &[String], machine: Option<&str>, timeout: Duration) -> Result<String, Failure> {
+    let mut args = vec!["exec"];
+    args.extend(machine.iter().flat_map(|m| ["--on", m]));
+    args.push("--");
+    args.extend(argv.iter().map(String::as_str));
+    hc(&args, timeout).await
 }

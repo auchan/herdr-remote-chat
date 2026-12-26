@@ -6,7 +6,9 @@ use herdr_remote_chat::app::App;
 use herdr_remote_chat::auth::Pairing;
 use herdr_remote_chat::config::{Config, valid_public_url};
 use herdr_remote_chat::hc::{Applied, Snapshot, apply_event, is_valid_address, terminals_of};
+use herdr_remote_chat::launch::{agent_argv, command_of, found_in};
 use herdr_remote_chat::server::{router, shows_all};
+use herdr_remote_chat::spaces::{Documents, Node, branch_of, spaces_of};
 use herdr_remote_chat::sync::{Position, View, wait_for_update};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -180,7 +182,7 @@ async fn sync_sends_only_what_changed() {
     fs::write(&log, line("一")).unwrap();
     let mut records = Default::default();
     apply_event(&mut records, &json!({"terminals":[record("t1", "claude-code", "idle")]}));
-    app.terminals.send_replace(Snapshot { rev: 5, terminals: terminals_of(&records), error: None });
+    app.terminals.send_replace(Snapshot { rev: 5, terminals: terminals_of(&records), ..Snapshot::default() });
 
     let short = Duration::from_millis(50);
     let mut at = Position { views: vec![View { address: "t1".into(), ..View::default() }], ..Position::default() };
@@ -208,4 +210,89 @@ async fn sync_sends_only_what_changed() {
     let chat = update.chats.into_iter().next().unwrap();
     assert!(!chat.reset);
     assert_eq!(chat.messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["二"]);
+}
+
+#[test]
+fn spaces_come_from_the_document_and_the_labels() {
+    let mut records = Default::default();
+    let labelled = |address: &str, space: &str, place: &str| {
+        let mut r = record(address, "codex", "idle");
+        r["labels"] = json!({"herdr.space": space, "where": place});
+        r
+    };
+    apply_event(
+        &mut records,
+        &json!({"terminals":[
+        labelled("t1", "a", "api / fix / 1"), labelled("t2", "new", ""), labelled("vps/t1", "a", "far / 1")]}),
+    );
+    let leaf = |t: &str, weight: f64| json!({"type":"block","content":{"terminal":t},"size":{"weight":weight}});
+    let document = json!({"spaces":[
+        {"id":"b","name":"Named","folder":"/b","tabs":[{"root":{"type":"column","children":[leaf("t8", 0.25), leaf("t9", 0.75)]}}]},
+        {"id":"a","name":"","folder":"/old","tabs":[{"root":{"type":"row","children":[leaf("t1", 1.0), {"type":"block","content":{"mod":"files"}}]}}]}]});
+    let documents = Documents::from([(String::new(), document)]);
+    let colors = json!({"a":"ansi4"}).as_object().unwrap().clone();
+    let spaces = spaces_of(&documents, &records, &colors);
+    let brief: Vec<_> = spaces.iter().map(|s| (s.id.as_str(), s.name.as_str(), s.folder.as_str())).collect();
+    assert_eq!(
+        brief,
+        [("b", "Named", "/b"), ("a", "api / fix", "/w/proj"), ("new", "proj", "/w/proj"), ("vps/a", "far", "/w/proj")]
+    );
+    let split = Node::Split {
+        row: false,
+        children: vec![Node::Terminal("t8".into()), Node::Terminal("t9".into())],
+        weights: vec![0.25, 0.75],
+    };
+    assert_eq!(spaces[0].tabs, [split]);
+    assert_eq!(
+        (spaces[1].tabs.as_slice(), spaces[1].color.as_deref()),
+        (&[Node::Terminal("t1".into())][..], Some("ansi4"))
+    );
+    assert_eq!(terminals_of(&records).iter().find(|t| t.remote).unwrap().space.as_deref(), Some("vps/a"));
+}
+
+#[test]
+fn branches_are_read_in_checkouts_and_worktrees() {
+    let dir = tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write("repo/.git/HEAD", "ref: refs/heads/feat/x\n");
+    write("repo/src/a.rs", "");
+    write("repo/.git/worktrees/w/HEAD", "0123456789abcdef\n");
+    write("w/.git", "gitdir: ../repo/.git/worktrees/w\n");
+    assert_eq!(branch_of(&dir.path().join("repo/src")).as_deref(), Some("feat/x"));
+    assert_eq!(branch_of(&dir.path().join("w")).as_deref(), Some("0123456"));
+}
+
+#[test]
+fn agents_start_in_a_shell_that_stays() {
+    let remote = agent_argv(command_of("codex").unwrap(), Some("vps"));
+    assert_eq!(remote[0], "sh");
+    assert!(remote.ends_with(&["codex".into(), "--no-daemon".into()]));
+    assert!(command_of("rm").is_none());
+    assert_eq!(
+        found_in("Welcome\nagent-found:agy\r\n\u{1b}[0magent-found:claude\nagent-found:x"),
+        ["claude-code", "antigravity"]
+    );
+}
+
+#[tokio::test]
+async fn starting_needs_a_real_place_and_a_known_agent() {
+    let (_dir, app) = app();
+    let start = |body: Value| {
+        post("/api/terminals")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    for (body, code) in [
+        (json!({"folder":"relative","agent":"codex"}), "bad_folder"),
+        (json!({"folder":"/no/such/folder"}), "bad_folder"),
+        (json!({"space":"gone"}), "no_space"),
+        (json!({"folder":"/","agent":"rm -rf"}), "bad_agent"),
+    ] {
+        assert_eq!(call(&app, start(body)).await.2["code"], code);
+    }
 }

@@ -7,6 +7,7 @@ use crate::app::App;
 use crate::hc::{self, Terminal};
 use crate::parsers::{ChatMessage, Provider};
 use crate::sessions::MatchKind;
+use crate::spaces::Space;
 use serde::{Deserialize, Serialize};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -66,6 +67,7 @@ pub struct Versioned<T> {
 pub struct Agents {
     pub rev: u64,
     pub terminals: Vec<Terminal>,
+    pub spaces: Vec<Space>,
     pub error: Option<String>,
 }
 
@@ -129,6 +131,7 @@ pub async fn wait_for_update(app: &Arc<App>, at: &Position, hold: Duration) -> U
                 update.agents = Some(Agents {
                     rev: snapshot.rev,
                     terminals: snapshot.terminals.clone(),
+                    spaces: snapshot.spaces.clone(),
                     error: snapshot.error.clone(),
                 });
             }
