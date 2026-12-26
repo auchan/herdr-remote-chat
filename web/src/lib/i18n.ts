@@ -555,6 +555,7 @@ export const zh: typeof en = {
     blocked: "Agent 正在等待确认，请先处理确认请求",
     not_found: "这个终端已经不在了",
     stale: "终端内容已经变化，请重新确认",
+    unsent: "Agent 没有接收这条消息。它还留在终端的输入框里，没有发出，请到终端查看",
     picture: "Agent 没有显示这张图片。消息还留在它的终端里，没有发出，请到终端查看",
     busy: "Agent 正在忙，等它答完再试",
     menu: "没能打开 Agent 的菜单，请到它的终端里设置",

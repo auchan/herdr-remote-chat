@@ -362,6 +362,9 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
             Pasted::Taken | Pasted::Unconfirmed => {
                 // Codex ignores the Enter of `hc send` when there are pictures.
                 hc::send_keys(&body.address, &["enter".to_string()]).await?;
+                if provider == Some(Provider::Codex) {
+                    see_off(&body.address, &typed).await?;
+                }
                 return Ok(Json(json!({ "ok": true })));
             }
             Pasted::Unsupported => {}
@@ -370,7 +373,56 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
     }
     drop(typing);
     hc::send_text(&body.address, &text).await?;
+    if provider == Some(Provider::Codex) {
+        let _typing = app.hold_typing(&body.address).await;
+        see_off(&body.address, &text).await?;
+    }
     Ok(Json(json!({ "ok": true })))
+}
+
+/// Codex takes an Enter that comes right after a longer paste for part of it, and the message stays
+/// in its input. Presses it again, but only while the message is seen there: anything else, such as
+/// a question that came up, would be answered by it.
+async fn see_off(address: &str, text: &str) -> Result<(), ApiError> {
+    for _ in 0..4 {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        if !unsent(&hc::read_screen(address, 0).await?, text) {
+            return Ok(());
+        }
+        hc::send_keys(address, &["enter".to_string()]).await?;
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    if unsent(&hc::read_screen(address, 0).await?, text) {
+        let message = "The agent did not take the message. It waits unsent in its terminal: check it there.";
+        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "unsent", message));
+    }
+    Ok(())
+}
+
+/// Whether Codex's screen has this message in the input, which is the last thing on it but for the
+/// line about the model. Once sent, the input is below the message, with its own "›".
+pub fn unsent(screen: &str, text: &str) -> bool {
+    let words = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let is_new = |line: &&str| line.trim_start().starts_with(['›', '•', '■', '⚠']);
+    let lines: Vec<&str> = screen.lines().collect();
+    // A long paste is only named.
+    let named = lines.iter().rev().find(|line| is_new(line)).is_some_and(|line| {
+        line.trim_start().starts_with('›') && line.contains("[Pasted Content ") && text.chars().count() > 500
+    });
+    let text = words(text);
+    let end: String = text.chars().skip(text.chars().count().saturating_sub(60)).collect();
+    if end.is_empty() || named {
+        return named;
+    }
+    // The last line from which on the end of the message is still to be seen.
+    let Some(from) = (0..lines.len()).rev().find(|&i| words(&lines[i..].concat()).contains(&end)) else {
+        return false;
+    };
+    let mut to = from;
+    while !words(&lines[from..=to].concat()).contains(&end) {
+        to += 1;
+    }
+    !lines[to + 1..].iter().any(is_new)
 }
 
 #[derive(Deserialize)]

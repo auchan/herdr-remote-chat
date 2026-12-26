@@ -440,7 +440,7 @@ export async function sendText(address: string, text: string, pictures: SentPict
     setTimeout(() => dismiss(address, key), hasLog(state.chats[address]) ? 60_000 : 4_000);
   } catch (error) {
     // It is in the agent's own input then, so sending it again would double it.
-    const unsent = error instanceof ApiError && error.code === "picture";
+    const unsent = error instanceof ApiError && ["picture", "unsent"].includes(error.code);
     change({ state: "failed", unsent, error: error instanceof Error ? error.message : String(error) });
   }
 }
