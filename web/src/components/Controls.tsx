@@ -83,9 +83,10 @@ function Note({ children, bad }: { children: ReactNode; bad?: boolean }) {
   return <p role={bad ? "alert" : undefined} className={`px-2 py-1.5 text-xs leading-snug ${bad ? "text-bad" : "text-muted"}`}>{children}</p>;
 }
 
-function Sure({ text, yes, onYes, onNo }: { text: string; yes: string; onYes: () => void; onNo: () => void }) {
+function Sure({ title, text, yes, onYes, onNo }: { title?: string; text: string; yes: string; onYes: () => void; onNo: () => void }) {
   return (
     <div className="p-2">
+      {title && <p className="pb-1.5 text-[0.8125rem] font-semibold">{title}</p>}
       <p className="pb-3 text-[0.8125rem] leading-snug">{text}</p>
       <div className="flex justify-end gap-2">
         <Button variant="quiet" className="min-h-8!" onClick={onNo}>{w.cancel}</Button>
@@ -101,7 +102,7 @@ function Option({ name, about, on, ...props }: React.ComponentProps<"button"> & 
       type="button"
       role="menuitemradio"
       aria-checked={on}
-      className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left enabled:hover:bg-fill disabled:opacity-45 touch:min-h-11"
+      className="flex min-h-8 w-full items-center gap-2 rounded-[0.625rem] px-2 py-1.5 text-left enabled:hover:bg-fill disabled:opacity-45 touch:min-h-11"
       {...props}
     >
       <span className="min-w-0 flex-1">
@@ -119,6 +120,7 @@ export function ModeMenu(props: Props) {
   const working = terminal.status === "working";
   if (!now.mode) return null;
   const full = now.mode === "full";
+  const words = w.agentModes[terminal.provider!] ?? {};
   const Icon = full ? ShieldAlert : Shield;
   return (
     <Menu
@@ -128,22 +130,22 @@ export function ModeMenu(props: Props) {
       face={
         <>
           {busy ? <Spinner size="0.9375rem" /> : <Icon size="0.9375rem" className={`hidden shrink-0 @md:block ${full ? "text-warn" : ""}`} />}
-          <span className={`truncate ${full ? "text-warn" : ""}`}>{w.agentModes[now.mode]?.[0] ?? now.mode}</span>
+          <span className={`truncate ${full ? "text-warn" : ""}`}>{words[now.mode]?.[0] ?? now.mode}</span>
           <ChevronDown size="0.75rem" className="hidden shrink-0 text-faint @md:block" />
         </>
       }
     >
       {(close) =>
         unsure ? (
-          <Sure text={w.fullAccessSure} yes={w.allow} onNo={reset} onYes={() => void change("mode", unsure.to, close, true)} />
+          <Sure title={w.fullAccessTitle} text={w.fullAccessSure} yes={w.allow} onNo={reset} onYes={() => void change("mode", unsure.to, close, true)} />
         ) : (
           <>
             {working && <Note>{w.whenDone}</Note>}
             {(MODES[terminal.provider!] ?? []).map((mode) => (
               <Option
                 key={mode}
-                name={w.agentModes[mode]![0]}
-                about={w.agentModes[mode]![1]}
+                name={words[mode]![0]}
+                about={words[mode]![1]}
                 on={mode === now.mode}
                 disabled={busy || working}
                 onClick={() => {

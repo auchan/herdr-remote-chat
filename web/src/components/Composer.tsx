@@ -122,7 +122,7 @@ export function Composer({ terminal }: { terminal: Terminal }) {
           title={w.stop}
           disabled={stopping}
           onClick={() => void stop()}
-          className="grid size-8 shrink-0 place-items-center rounded-lg bg-fill hover:bg-fill-strong disabled:opacity-40 touch:size-11 touch:rounded-full"
+          className="grid size-8 shrink-0 place-items-center rounded-full bg-fill hover:bg-fill-strong disabled:opacity-40 touch:size-11"
         >
           <Square size="0.8125rem" fill="currentColor" />
         </button>
@@ -134,7 +134,7 @@ export function Composer({ terminal }: { terminal: Terminal }) {
           title={w.send}
           disabled={!sendable}
           onClick={submit}
-          className="grid size-8 shrink-0 place-items-center rounded-lg bg-fg text-bg disabled:bg-fill-strong disabled:text-faint touch:size-11 touch:rounded-full"
+          className="grid size-8 shrink-0 place-items-center rounded-full bg-fg text-bg disabled:bg-fill-strong disabled:text-faint touch:size-11"
         >
           <ArrowUp size="1.0625rem" />
         </button>
@@ -145,7 +145,7 @@ export function Composer({ terminal }: { terminal: Terminal }) {
   return (
     <div className="mx-auto w-full max-w-3xl px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] @xl:px-6 @xl:pb-4">
       {error && <p className="px-2 pb-1.5 text-sm text-bad">{w.stopFailed(error)}</p>}
-      <div className="rounded-xl border border-line bg-fill p-1.5 touch:rounded-3xl focus-within:border-faint">
+      <div className="rounded-3xl border border-line bg-fill p-2 focus-within:border-faint">
         {shown.length > 0 && (
           <PictureViewer address={address}>
             <ul className="flex flex-wrap gap-2 p-1.5 touch:px-2.5">
@@ -211,7 +211,7 @@ export function Composer({ terminal }: { terminal: Terminal }) {
                 aria-label={w.addFiles}
                 title={w.addFiles}
                 onClick={() => picker.current!.click()}
-                className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-fill hover:text-fg touch:size-11 touch:rounded-full"
+                className="grid size-8 shrink-0 place-items-center rounded-full text-muted hover:bg-fill hover:text-fg touch:size-11"
               >
                 <Plus size="1.125rem" />
               </button>

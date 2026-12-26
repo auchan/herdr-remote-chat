@@ -41,7 +41,7 @@ export function Menu({ label, icon, face, end, className, onOpen, children }: {
             aria-expanded={open}
             aria-label={label}
             title={label}
-            className={`flex h-8 max-w-full items-center gap-1.5 rounded-lg px-2 text-[0.8125rem] text-muted hover:bg-fill hover:text-fg touch:h-11 touch:px-1.5 touch:text-sm ${open ? "bg-fill text-fg" : ""}`}
+            className={`flex h-8 max-w-full items-center gap-1.5 rounded-full px-2.5 text-[0.8125rem] text-muted hover:bg-fill hover:text-fg touch:h-11 touch:px-1.5 touch:text-sm ${open ? "bg-fill text-fg" : ""}`}
           >
             {face}
           </button>
@@ -61,7 +61,7 @@ export function Menu({ label, icon, face, end, className, onOpen, children }: {
           // Placed once its content is in.
           requestAnimationFrame(place);
         }}
-        className="fixed inset-auto m-0 max-h-[70dvh] w-60 overflow-y-auto rounded-[0.625rem] border border-line bg-raised p-1 text-fg shadow-xl"
+        className={`fixed inset-auto m-0 max-h-[70dvh] w-60 overflow-y-auto ${face ? "rounded-2xl p-1.5" : "rounded-[0.625rem] p-1"} border border-line bg-raised text-fg shadow-xl`}
       >
         {open && children(() => menu.current?.hidePopover())}
       </div>
