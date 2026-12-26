@@ -5,6 +5,7 @@
 use crate::access;
 use crate::app::App;
 use crate::hc::{self, Terminal};
+use crate::live;
 use crate::parsers::{ChatMessage, Provider};
 use crate::sessions::MatchKind;
 use crate::spaces::Space;
@@ -42,6 +43,8 @@ pub struct View {
     pub screen: String,
     /// The client shows the terminal itself, so it needs the screen and its history.
     pub terminal: bool,
+    /// It follows the terminal on a connection of its own, see [`crate::live`].
+    pub live: bool,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -147,10 +150,11 @@ pub async fn wait_for_update(app: &Arc<App>, at: &Position, hold: Duration) -> U
             let Some(terminal) = app.terminal(&view.address) else { continue };
             let (chat, has_session) = chat_since(app, &terminal, view).await;
             update.chats.extend(chat);
-            let wanted = view.terminal || !has_session || terminal.status == "blocked";
+            let asks = terminal.status == "blocked" && !view.terminal;
+            let wanted = asks || !view.live && (view.terminal || !has_session);
             let pause = Duration::from_millis(if terminal.remote { 2000 } else { 1000 });
             if wanted && screen_read.is_none_or(|t| t.elapsed() >= pause) {
-                screens.spawn(changed_screen(terminal, view.clone()));
+                screens.spawn(changed_screen(terminal, view.clone(), asks));
                 *screen_read = Some(Instant::now());
             }
         }
@@ -234,9 +238,15 @@ pub fn earlier_messages(app: &App, terminal: &Terminal, before: u64) -> (Vec<Cha
     (all[start..end].to_vec(), start > 0)
 }
 
-async fn changed_screen(terminal: Terminal, at: View) -> Option<Screen> {
+/// `plain` is for finding the options in it.
+async fn changed_screen(terminal: Terminal, at: View, plain: bool) -> Option<Screen> {
     let history = if at.terminal { 200 } else { 0 };
-    let text = match hc::read_screen(&terminal.address, history).await {
+    let styled = if plain { None } else { live::read_styled(&terminal.address, history).await.ok() };
+    let read = match styled {
+        Some(text) => Ok(text),
+        None => hc::read_screen(&terminal.address, history).await,
+    };
+    let text = match read {
         Ok(text) => text,
         Err(e) => format!("Cannot read the terminal: {}", e.message),
     };

@@ -5,6 +5,7 @@ pub mod auth;
 pub mod config;
 pub mod hc;
 pub mod launch;
+pub mod live;
 pub mod open_files;
 pub mod parsers;
 pub mod process;

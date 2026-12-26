@@ -125,6 +125,7 @@ export function Look() {
             <Button className="min-h-8! px-3! text-[0.8125rem]!" disabled={look.zoom === DEFAULT_LOOK.zoom} onClick={() => changeLook({ zoom: DEFAULT_LOOK.zoom })}>{w.reset}</Button>
           </div>
         ))}
+        {choice(w.terminalMode, w.terminalModeAbout, "terminal", [["live", w.terminalLive], ["text", w.terminalText]])}
         {row(w.terminalFont, null, (
           <div className="flex flex-wrap items-center gap-2">
             <FontPicker name={w.terminalFont} field="monoFont" fonts={MONO} />
@@ -132,7 +133,7 @@ export function Look() {
           </div>
         ))}
         {row(w.terminalWeight, null, <Stepper name={w.terminalWeight} field="monoWeight" />)}
-        {row(w.terminalLine, null, <Stepper name={w.terminalLine} field="monoLine" unit="%" />)}
+        {row(w.terminalLine, null, <Stepper name={w.terminalLine} field="lineHeight" unit="%" />)}
         {row(w.interfaceFont, null, <FontPicker name={w.interfaceFont} field="font" fonts={SANS} />)}
       </Group>
       {wide && (

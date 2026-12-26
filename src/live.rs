@@ -1,0 +1,389 @@
+//! Terminals as they are: the bytes a program writes, straight from herdr-core to the page.
+//!
+//! One `hc connect` in framed mode serves one viewer with two streams. The first only watches,
+//! which never changes anything and says what size the terminal has. The second is for typing.
+//! herdr-core gives a terminal the size of the viewer that typed last, so while another viewer,
+//! such as the desktop app, has it open, the second stream keeps to the size it already has.
+
+use crate::hc;
+use axum::body::Bytes;
+use axum::extract::ws::{Message, WebSocket};
+use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin};
+use tokio::sync::{mpsc, watch};
+use tokio::time::timeout;
+
+const DATA: u8 = 0;
+const CREDIT: u8 = 1;
+const CLOSE: u8 = 2;
+const RESIZE: u8 = 3;
+/// Channel 0 carries the calls and their answers.
+const CALLS: u32 = 0;
+const MAX_FRAME: usize = 64 << 20;
+const HELLO: Duration = Duration::from_secs(8);
+/// Tunnels drop a connection that says nothing for about 100 seconds.
+const PING: Duration = Duration::from_secs(30);
+const HISTORY: u32 = 1000;
+
+type Size = (u16, u16);
+
+struct Frame {
+    channel: u32,
+    kind: u8,
+    payload: Vec<u8>,
+}
+
+async fn read_frame(from: &mut (impl AsyncRead + Unpin)) -> Option<Frame> {
+    let mut head = [0; 9];
+    from.read_exact(&mut head).await.ok()?;
+    let word = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
+    let length = word(5) as usize;
+    if length > MAX_FRAME {
+        return None;
+    }
+    let mut payload = vec![0; length];
+    from.read_exact(&mut payload).await.ok()?;
+    Some(Frame { channel: word(0), kind: head[4], payload })
+}
+
+/// A framed connection to herdr-core. It ends when dropped.
+struct Core {
+    _process: Child,
+    stdin: ChildStdin,
+    frames: mpsc::Receiver<Frame>,
+}
+
+impl Core {
+    async fn connect() -> Result<Self, String> {
+        let failed = |e: std::io::Error| format!("cannot reach herdr-core: {e}");
+        let mut process = hc::command()
+            .arg("connect")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(failed)?;
+        let mut stdin = process.stdin.take().expect("piped");
+        let mut stdout = BufReader::new(process.stdout.take().expect("piped"));
+        let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "hello", "params": {"framed": true}});
+        stdin.write_all(format!("{hello}\n").as_bytes()).await.map_err(failed)?;
+        let mut line = String::new();
+        timeout(HELLO, stdout.read_line(&mut line))
+            .await
+            .map_err(|_| "herdr-core does not respond")?
+            .map_err(failed)?;
+        let answer: Value = serde_json::from_str(&line).unwrap_or_default();
+        if !answer["result"].is_object() {
+            return Err("herdr-core refused the connection".into());
+        }
+        // Reading a frame must not be interrupted halfway, so it has its own task.
+        let (tx, frames) = mpsc::channel(64);
+        tokio::spawn(async move {
+            while let Some(frame) = read_frame(&mut stdout).await {
+                if tx.send(frame).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self { _process: process, stdin, frames })
+    }
+
+    async fn send(&mut self, channel: u32, kind: u8, payload: &[u8]) -> Result<(), String> {
+        let mut frame = channel.to_le_bytes().to_vec();
+        frame.push(kind);
+        frame.extend((payload.len() as u32).to_le_bytes());
+        frame.extend(payload);
+        self.stdin.write_all(&frame).await.map_err(|_| "lost herdr-core".into())
+    }
+
+    async fn attach(&mut self, id: u64, mut params: Value, address: &str) -> Result<(), String> {
+        params["terminal"] = address.into();
+        let call = json!({"jsonrpc": "2.0", "id": id, "method": "terminal.attach", "params": params});
+        self.send(CALLS, DATA, call.to_string().as_bytes()).await
+    }
+
+    async fn watch(&mut self, address: &str, history: u32) -> Result<(), String> {
+        let params = json!({"cols": 0, "rows": 0, "history": history, "observe": true, "resize_notifications": true});
+        self.attach(WATCH, params, address).await
+    }
+}
+
+const WATCH: u64 = 1;
+const TYPE: u64 = 2;
+
+fn size_bytes((cols, rows): Size) -> [u8; 4] {
+    let ([a, b], [c, d]) = (cols.to_le_bytes(), rows.to_le_bytes());
+    [a, b, c, d]
+}
+
+fn size_of(payload: &[u8]) -> Option<Size> {
+    let [a, b, c, d] = payload.try_into().ok()?;
+    Some((u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d])))
+}
+
+/// What the page says besides typing.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Say {
+    /// So much was drawn; more may come.
+    Ack(u32),
+    /// What fits the page's window.
+    Size(u16, u16),
+    /// Give the terminal that size, whoever else has it open.
+    Fit,
+}
+
+/// The size to tell herdr-core for our typing stream.
+#[derive(Debug, Default)]
+pub struct Sizing {
+    /// The terminal's.
+    pub now: Option<Size>,
+    /// What fits the page.
+    pub fits: Option<Size>,
+    /// What we last asked for.
+    pub told: Option<Size>,
+    /// The terminal follows us: nobody else has it open, or the person asked for it.
+    pub ours: bool,
+}
+
+impl Sizing {
+    /// The terminal has a new size.
+    pub fn changed(&mut self, size: Size) {
+        self.now = Some(size);
+        self.ours = self.told == Some(size) && self.fits == Some(size);
+    }
+
+    /// Before typing, which makes ours the size that counts.
+    pub fn before_typing(&mut self) -> Option<Size> {
+        let keep = if self.ours { self.fits } else { self.now };
+        self.tell(keep)
+    }
+
+    /// The page's window changed.
+    pub fn window(&mut self, size: Size) -> Option<Size> {
+        self.fits = Some(size);
+        if self.ours { self.tell(Some(size)) } else { None }
+    }
+
+    fn tell(&mut self, size: Option<Size>) -> Option<Size> {
+        let size = size.filter(|s| self.told != Some(*s))?;
+        self.told = Some(size);
+        Some(size)
+    }
+}
+
+/// Serves one viewer until either side goes away.
+pub async fn serve(socket: WebSocket, address: String, mut shutdown: watch::Receiver<bool>) {
+    let (mut sink, mut page) = socket.split();
+    // What waits here is limited by the credit herdr-core has, which the page renews.
+    let (out, mut waiting) = mpsc::unbounded_channel::<Message>();
+    let sender = tokio::spawn(async move {
+        while let Some(message) = waiting.recv().await {
+            if sink.send(message).await.is_err() {
+                return;
+            }
+        }
+        let _ = sink.close().await;
+    });
+    let work = follow(&address, &out, &mut page);
+    let ended = tokio::select! {
+        ended = work => ended,
+        _ = shutdown.wait_for(|stop| *stop) => Ok(()),
+    };
+    if let Err(message) = ended {
+        let _ = out.send(Message::Text(json!({ "error": message }).to_string().into()));
+    }
+    drop(out);
+    // A connection that no longer takes anything must not hold on to us.
+    let abort = sender.abort_handle();
+    if timeout(Duration::from_secs(5), sender).await.is_err() {
+        abort.abort();
+    }
+}
+
+async fn follow(
+    address: &str,
+    out: &mpsc::UnboundedSender<Message>,
+    page: &mut (impl StreamExt<Item = Result<Message, axum::Error>> + Unpin),
+) -> Result<(), String> {
+    let mut core = Core::connect().await?;
+    core.watch(address, HISTORY).await?;
+    let (mut watching, mut typing) = (None, None);
+    let mut sizing = Sizing::default();
+    let mut asked_to_type = false;
+    let mut typed: Vec<u8> = Vec::new();
+    let mut ping = tokio::time::interval(PING);
+    let tell = |kind: u8, payload: &[u8]| {
+        let mut message = Vec::with_capacity(payload.len() + 1);
+        message.push(kind);
+        message.extend(payload);
+        out.send(Message::Binary(Bytes::from(message))).map_err(|_| "the page went away".to_string())
+    };
+
+    loop {
+        tokio::select! {
+            frame = core.frames.recv() => {
+                let Some(Frame { channel, kind, payload }) = frame else { return Err("lost herdr-core".into()) };
+                if channel == CALLS {
+                    let answer: Value = serde_json::from_slice(&payload).unwrap_or_default();
+                    let Some(opened) = answer["result"]["channel"].as_u64() else {
+                        return Err(answer["error"]["message"].as_str().unwrap_or("cannot open the terminal").into());
+                    };
+                    if answer["id"] == WATCH {
+                        watching = Some(opened as u32);
+                    } else {
+                        typing = Some(opened as u32);
+                        // It may have had our size already, and then won't say so again.
+                        if let Some(size) = sizing.now {
+                            sizing.changed(size);
+                        }
+                    }
+                } else if typing == Some(channel) {
+                    // The same output again.
+                    match kind {
+                        DATA => core.send(channel, CREDIT, &(payload.len() as u32).to_le_bytes()).await?,
+                        CLOSE => typing = None,
+                        _ => {}
+                    }
+                } else if watching == Some(channel) {
+                    match kind {
+                        DATA => tell(DATA, &payload)?,
+                        RESIZE => if let Some(size) = size_of(&payload) {
+                            sizing.changed(size);
+                            tell(RESIZE, &payload)?;
+                        },
+                        CLOSE => {
+                            let why: Value = serde_json::from_slice(&payload).unwrap_or_default();
+                            let _ = out.send(Message::Text(json!({ "closed": why["reason"] }).to_string().into()));
+                            return Ok(());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            said = page.next() => match said {
+                Some(Ok(Message::Binary(bytes))) => typed.extend(bytes),
+                Some(Ok(Message::Text(text))) => match serde_json::from_str(&text) {
+                    Ok(Say::Ack(count)) => if let Some(channel) = watching {
+                        core.send(channel, CREDIT, &count.to_le_bytes()).await?;
+                    },
+                    Ok(Say::Size(cols, rows)) if cols > 0 && rows > 0 => {
+                        if let (Some(size), Some(channel)) = (sizing.window((cols, rows)), typing) {
+                            core.send(channel, RESIZE, &size_bytes(size)).await?;
+                        }
+                        if !asked_to_type {
+                            asked_to_type = true;
+                            sizing.told = sizing.fits;
+                            // `resumed` leaves the size to the viewers there are.
+                            core.attach(TYPE, json!({"cols": cols, "rows": rows, "resumed": true}), address).await?;
+                        }
+                    }
+                    Ok(Say::Fit) => if let (Some((cols, rows)), Some(channel)) = (sizing.fits, typing.take()) {
+                        core.send(channel, CLOSE, &[]).await?;
+                        sizing.told = sizing.fits;
+                        core.attach(TYPE, json!({"cols": cols, "rows": rows}), address).await?;
+                    },
+                    _ => {}
+                },
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return Ok(()),
+                Some(Ok(_)) => {}
+            },
+            _ = ping.tick() => {
+                let _ = out.send(Message::Ping(Bytes::new()));
+            }
+        }
+        if !typed.is_empty()
+            && let Some(channel) = typing
+        {
+            if let Some(size) = sizing.before_typing() {
+                core.send(channel, RESIZE, &size_bytes(size)).await?;
+            }
+            core.send(channel, DATA, &std::mem::take(&mut typed)).await?;
+        }
+    }
+}
+
+/// The screen and some history as lines of text with their colors (SGR codes), and nothing else.
+pub async fn read_styled(address: &str, history: u32) -> Result<String, String> {
+    let mut core = Core::connect().await?;
+    core.watch(address, history).await?;
+    let first = async {
+        while let Some(frame) = core.frames.recv().await {
+            if frame.channel == CALLS {
+                let answer: Value = serde_json::from_slice(&frame.payload).unwrap_or_default();
+                if let Some(message) = answer["error"]["message"].as_str() {
+                    return Err(message.to_string());
+                }
+            } else if frame.kind == DATA {
+                // herdr-core draws everything there is before it goes on with what is new.
+                return Ok(styled_lines(&String::from_utf8_lossy(&frame.payload)));
+            }
+        }
+        Err("lost herdr-core".to_string())
+    };
+    timeout(HELLO, first).await.map_err(|_| "herdr-core does not respond".to_string())?
+}
+
+/// Drops every control code but the colors, and empty lines at the end.
+pub fn styled_lines(paint: &str) -> String {
+    let paint = paint.rsplit("\x1b[2J").next().unwrap_or(paint);
+    let mut out = String::with_capacity(paint.len());
+    let mut chars = paint.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\x1b' => match chars.next() {
+                Some('[') => {
+                    let mut code = String::new();
+                    let end = loop {
+                        match chars.next() {
+                            Some(c @ '@'..='~') => break c,
+                            Some(c) => code.push(c),
+                            None => break ' ',
+                        }
+                    };
+                    if end == 'm' && code.chars().all(|c| c.is_ascii_digit() || c == ';' || c == ':') {
+                        out.push_str(&format!("\x1b[{code}m"));
+                    }
+                }
+                // Titles, images and the like run up to BEL or ESC \.
+                Some(']' | 'P' | '_' | '^' | 'X') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' {
+                            break;
+                        }
+                        if c == '\x1b' {
+                            chars.next_if_eq(&'\\');
+                            break;
+                        }
+                    }
+                }
+                Some(' '..='/') => drop(chars.next()),
+                _ => {}
+            },
+            '\n' => {
+                out.truncate(out.trim_end_matches(' ').len());
+                out.push('\n');
+            }
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    // The end may hold color codes between the empty lines.
+    let mut kept = 0;
+    let mut in_code = false;
+    for (at, c) in out.char_indices() {
+        match c {
+            '\x1b' => in_code = true,
+            'm' if in_code => in_code = false,
+            c if !in_code && !c.is_whitespace() => kept = at + c.len_utf8(),
+            _ => {}
+        }
+    }
+    out.truncate(kept);
+    out
+}

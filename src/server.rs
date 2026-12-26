@@ -6,7 +6,8 @@ use crate::parsers::Provider;
 use crate::process::Failure;
 use crate::sessions::{self, SessionBinding};
 use crate::sync::{self, HOLD, Position};
-use crate::{access, assets, launch, spaces};
+use crate::{access, assets, launch, live, spaces};
+use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -70,6 +71,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/bind", post(bind))
         .route("/api/send", post(send))
         .route("/api/keys", post(keys))
+        .route("/api/terminal", get(live_terminal))
         .route("/api/interrupt", post(interrupt))
         .route("/api/agents", get(agents))
         .route("/api/folders", get(folders))
@@ -172,6 +174,29 @@ async fn history(State(app): Shared, Query(q): Query<HistoryQuery>) -> Reply {
 #[derive(Deserialize)]
 struct Target {
     address: String,
+}
+
+/// Browsers let any page open a WebSocket, and pages on other ports of this computer even send
+/// our cookie along.
+pub fn same_origin(headers: &HeaderMap) -> bool {
+    let text = |name| headers.get(name).and_then(|v: &HeaderValue| v.to_str().ok());
+    let Some(origin) = text(header::ORIGIN) else { return true };
+    let site = origin.split_once("://").map(|(_, site)| site);
+    site.is_some() && site == text(header::HOST)
+}
+
+async fn live_terminal(
+    State(app): Shared,
+    Query(q): Query<Target>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Result<Response, ApiError> {
+    if !same_origin(&headers) {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "origin", "This page may not open terminals"));
+    }
+    let address = terminal(&app, &q.address)?.address;
+    let shutdown = app.shutdown.subscribe();
+    Ok(upgrade.max_message_size(4 << 20).on_upgrade(move |socket| live::serve(socket, address, shutdown)))
 }
 
 async fn list_sessions(State(app): Shared, Query(q): Query<Target>) -> Reply {

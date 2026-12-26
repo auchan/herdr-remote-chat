@@ -6,8 +6,9 @@ description = "Self-hosted single-binary mobile PWA structured chat & remote bri
 license = "MIT"
 
 [dependencies]
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 dirs = "6"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 rand = "0.9"
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { ApiError, api } from "./api";
+import { currentLook, onLook } from "./look";
 import {
   activeTab, closeIn, closeTab, dropOn, focusedPane, followHerdr, MAX_PANES, moveTab, ONE_TAB, openAddresses,
   panesOf, parseWorkspace, patchTab, resizeSplit, reveal, selectSpace, selectTab, type Side, type Split, splitPane, type Tab,
@@ -40,6 +41,8 @@ interface State {
   selected: string | null;
   /** Terminals shown as they are instead of as a chat. */
   asTerminal: string[];
+  /** Terminals whose own connection doesn't get through, shown as text. */
+  asText: string[];
   /** Room for the list and panes next to each other. */
   wide: boolean;
   space: Workspace;
@@ -60,6 +63,7 @@ let state: State = {
   chats: {},
   selected: null,
   asTerminal: [],
+  asText: [],
   wide: wideScreen.matches,
   space: ONE_TAB,
   opening: null,
@@ -133,11 +137,21 @@ function shownAddresses(s: State): string[] {
   return tab.zoomed ? [focusedPane(tab).address ?? []].flat() : openAddresses(tab);
 }
 
+/** On screen now, not behind another tab or a zoomed pane. */
+export const useShown = (address: string) => useStore((s) => shownAddresses(s).includes(address));
+
+export function showAsText(address: string) {
+  if (state.asText.includes(address)) return;
+  set({ asText: [...state.asText, address] });
+  resync();
+}
+
 function position(): Position {
   const views = shownAddresses(state).map((address) => {
     const { epoch, rev, screen } = state.chats[address] ?? EMPTY_CHAT;
     const terminal = state.asTerminal.includes(address);
-    return { address, epoch, rev, screen: screen?.terminal === terminal ? screen.hash : "", terminal };
+    const live = currentLook().terminal === "live" && !state.asText.includes(address);
+    return { address, epoch, rev, screen: screen?.terminal === terminal ? screen.hash : "", terminal, live };
   });
   return { ...revisions, views };
 }
@@ -367,3 +381,12 @@ export async function start() {
   show(state.wide ? {} : { selected });
   resync();
 }
+
+// Which terminals the service has to read depends on how they are shown.
+let mode = currentLook().terminal;
+onLook(() => {
+  if (mode === currentLook().terminal) return;
+  mode = currentLook().terminal;
+  set({ asText: [] });
+  if (state.connection !== "login") resync();
+});

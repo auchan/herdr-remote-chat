@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { plainText } from "../lib/ansi";
 import { api } from "../lib/api";
 import { w } from "../lib/i18n";
 import { findPrompt } from "../lib/prompt";
@@ -6,9 +7,10 @@ import type { Terminal } from "../lib/types";
 import { Button } from "./ui";
 
 /** Takes the composer's place while an agent waits for an answer. */
-export function Approval({ terminal, screen, onOpenTerminal }: { terminal: Terminal; screen: string | null; onOpenTerminal: () => void }) {
+export function Approval({ terminal, screen: styled, onOpenTerminal }: { terminal: Terminal; screen: string | null; onOpenTerminal: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const screen = styled && plainText(styled);
   const prompt = screen === null ? null : findPrompt(screen);
   useEffect(() => {
     setBusy(false);

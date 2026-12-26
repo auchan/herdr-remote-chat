@@ -1,23 +1,30 @@
 import { ChevronLeft, Columns2, History, Maximize2, MessageSquareText, Minimize2, Rows2, SquareTerminal, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { parseAnsi } from "../lib/ansi";
 import { ApiError, api } from "../lib/api";
 import { dragTerminal } from "../lib/drag";
 import { projectOf, providerName, tidyPath } from "../lib/format";
 import { w } from "../lib/i18n";
+import { touch, useLook } from "../lib/look";
 import { activeTab, MAX_PANES, panesOf } from "../lib/panes";
-import { closeTerminal, removePane, setTerminalView, splitFrom, toggleZoom, useChat, useStore } from "../lib/store";
+import { closeTerminal, removePane, setTerminalView, showAsText, splitFrom, toggleZoom, useChat, useShown, useStore } from "../lib/store";
 import type { Terminal } from "../lib/types";
 import { Approval, KeyRow } from "./Approval";
 import { StatusMark } from "./AgentList";
 import { Composer } from "./Composer";
+import type { LiveHandle } from "./LiveTerminal";
 import { ProviderIcon } from "./ProviderIcon";
 import { SessionPicker } from "./SessionPicker";
 import { Transcript } from "./Transcript";
 import { IconButton } from "./ui";
 
+// The emulator is large, and many visits never need it.
+const LiveTerminal = lazy(() => import("./LiveTerminal"));
+
 function ScreenView({ text }: { text: string | null }) {
   const box = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const spans = useMemo(() => parseAnsi(text ?? ""), [text]);
   useLayoutEffect(() => {
     if (pinned.current) box.current?.scrollTo({ top: box.current.scrollHeight });
   }, [text]);
@@ -32,7 +39,7 @@ function ScreenView({ text }: { text: string | null }) {
     >
       {text === null ?
         <p className="p-6 text-sm text-faint">{w.readingTerminal}</p>
-      : <pre className="w-max min-w-full px-4 py-4 font-mono text-[length:var(--screen-size)] leading-(--screen-line) font-(--screen-weight) @xl:px-6">{text || w.blank}</pre>}
+      : <pre className="w-max min-w-full px-4 py-4 font-mono text-[length:var(--screen-size)] leading-(--screen-line) font-(--screen-weight) text-(--screen) @xl:px-6">{spans.length ? spans.map((s, i) => <span key={i} style={s.style}>{s.text}</span>) : w.blank}</pre>}
     </div>
   );
 }
@@ -81,8 +88,13 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
   // Without a session log, the screen is all there is to show.
   const showScreen = terminalView || !terminal.provider || (!loading && !hasSession);
   const blocked = terminal.status === "blocked";
+  const failed = useStore((s) => s.asText.includes(address));
+  const live = useLook().terminal === "live" && !failed;
+  const shown = useShown(address);
+  const typing = useRef<LiveHandle>(null);
 
   const pressKey = async (key: string) => {
+    if (live && typing.current) return typing.current.press(key);
     setKeyError(null);
     try {
       await api.keys(address, [key]);
@@ -150,11 +162,17 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
         </p>
       )}
 
-      {showScreen ? <ScreenView key={address} text={chat.screen?.text ?? null} />
+      {showScreen && live ?
+        <Suspense fallback={<p className="flex-1 p-6 text-sm text-faint">{w.connecting}</p>}>
+          <LiveTerminal key={address} address={address} shown={shown} handle={typing} onFail={() => showAsText(address)} />
+        </Suspense>
+      : showScreen ? <ScreenView key={address} text={chat.screen?.text ?? null} />
       : loading ? <p className="flex-1 p-6 text-center text-sm text-faint">{w.loadingChat}</p>
       : <Transcript key={address} terminal={terminal} chat={chat} />}
 
-      {blocked && !terminalView ?
+      {/* With a keyboard, one types right into it. */}
+      {showScreen && live && !touch.matches && !(blocked && !terminalView) ? null
+      : blocked && !terminalView ?
         <Approval terminal={terminal} screen={chat.screen?.text ?? null} onOpenTerminal={() => setTerminalView(address, true)} />
       : <>
           {showScreen && (

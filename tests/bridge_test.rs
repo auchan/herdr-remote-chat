@@ -7,7 +7,8 @@ use herdr_remote_chat::auth::Pairing;
 use herdr_remote_chat::config::{Config, valid_public_url};
 use herdr_remote_chat::hc::{Applied, Snapshot, apply_event, is_valid_address, terminals_of};
 use herdr_remote_chat::launch::{agent_argv, command_of, found_in};
-use herdr_remote_chat::server::{router, shows_all};
+use herdr_remote_chat::live::{Sizing, styled_lines};
+use herdr_remote_chat::server::{router, same_origin, shows_all};
 use herdr_remote_chat::spaces::{Documents, Node, branch_of, spaces_of};
 use herdr_remote_chat::sync::{Position, View, wait_for_update};
 use http_body_util::BodyExt;
@@ -295,4 +296,42 @@ async fn starting_needs_a_real_place_and_a_known_agent() {
     ] {
         assert_eq!(call(&app, start(body)).await.2["code"], code);
     }
+}
+
+#[test]
+fn a_terminal_keeps_its_size_while_someone_else_has_it_open() {
+    let opened = || Sizing { fits: Some((50, 30)), told: Some((50, 30)), ..Sizing::default() };
+    // Open on the desktop: neither watching, typing nor turning the phone changes it.
+    let mut shared = opened();
+    shared.changed((109, 56));
+    assert_eq!(shared.window((90, 20)), None);
+    assert_eq!(shared.before_typing(), Some((109, 56)));
+    assert_eq!(shared.before_typing(), None);
+    shared.changed((120, 56));
+    assert_eq!(shared.before_typing(), Some((120, 56)));
+    // Open nowhere else: it follows the page's window.
+    let mut alone = opened();
+    alone.changed((50, 30));
+    assert_eq!(alone.before_typing(), None);
+    assert_eq!(alone.window((90, 20)), Some((90, 20)));
+    alone.changed((90, 20));
+    assert!(alone.ours);
+}
+
+#[test]
+fn only_text_and_colors_are_left_of_a_painted_screen() {
+    let paint = "\x18\x1b[!p\x1b[?1004lold\x1b[H\x1b[2J\x1b[9G\x1bH\x1b]0;title\x07\x1b_Gimage\x1b\\\x1b[1;31mred\x1b[0m  \r\n\x1b(Bplain m\r\n\x1b[0m   \r\n\x1b[5;3H";
+    assert_eq!(styled_lines(paint), "\x1b[1;31mred\x1b[0m\nplain m");
+}
+
+#[test]
+fn terminals_open_only_for_our_own_page() {
+    let from = |origin: Option<&str>| {
+        let mut headers = header::HeaderMap::new();
+        headers.insert(header::HOST, "127.0.0.1:8787".parse().unwrap());
+        origin.map(|o| headers.insert(header::ORIGIN, o.parse().unwrap()));
+        same_origin(&headers)
+    };
+    assert!(from(None) && from(Some("http://127.0.0.1:8787")));
+    assert!(!from(Some("http://127.0.0.1:3000")) && !from(Some("https://evil.example")) && !from(Some("null")));
 }

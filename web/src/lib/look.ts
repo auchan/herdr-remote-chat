@@ -14,32 +14,34 @@ export interface Look {
   monoFont: string;
   monoSize: number;
   monoWeight: number;
-  /** Percent of the font's size. */
-  monoLine: number;
+  /** Percent of what the font asks for. */
+  lineHeight: number;
+  /** Drawn here from the program's output, or only its text with colours, which needs far less data. */
+  terminal: "live" | "text";
   gaps: 0 | 4 | 8 | 12;
   sidebar: "rail" | "hide";
   marks: "color" | "letter";
 }
 
-const touch = matchMedia("(pointer: coarse)");
+export const touch = matchMedia("(pointer: coarse)");
 const system = matchMedia("(prefers-color-scheme: dark)");
 
 export const DEFAULT_LOOK: Look = {
   appearance: "system", dark: "graphite", light: "paper",
   // Text for a mouse is laid out smaller than for a finger.
   zoom: touch.matches ? 100 : 120,
-  font: "", monoFont: "", monoSize: 12, monoWeight: 400, monoLine: 145, gaps: 0, sidebar: "rail", marks: "color",
+  font: "", monoFont: "", monoSize: 12, monoWeight: 400, lineHeight: 100, terminal: "live", gaps: 0, sidebar: "rail", marks: "color",
 };
 
 /** Limits and steps of the numbers. */
-export const STEPS = { zoom: [80, 200, 10], monoSize: [8, 24, 1], monoWeight: [100, 900, 100], monoLine: [100, 200, 5] } as const;
+export const STEPS = { zoom: [80, 200, 10], monoSize: [8, 24, 1], monoWeight: [100, 900, 100], lineHeight: [80, 200, 10] } as const;
 
 /** Keeps what is valid; anything else falls back to the default. */
 export function cleanLook(saved: unknown): Look {
   const look: Record<string, unknown> = { ...DEFAULT_LOOK };
   const given = (typeof saved === "object" && saved !== null ? saved : {}) as Record<string, unknown>;
   const allowed: Record<string, unknown[]> = {
-    appearance: ["system", "light", "dark"], gaps: [0, 4, 8, 12], sidebar: ["rail", "hide"], marks: ["color", "letter"],
+    appearance: ["system", "light", "dark"], gaps: [0, 4, 8, 12], sidebar: ["rail", "hide"], marks: ["color", "letter"], terminal: ["live", "text"],
     dark: THEMES.filter((t) => !t.light).map((t) => t.name), light: THEMES.filter((t) => t.light).map((t) => t.name),
   };
   for (const [key, values] of Object.entries(allowed)) if (values.includes(given[key])) look[key] = given[key];
@@ -69,8 +71,9 @@ function load(): Look {
 let look = load();
 const listeners = new Set<() => void>();
 
-export const useLook = () =>
-  useSyncExternalStore((listener) => (listeners.add(listener), () => listeners.delete(listener)), () => look);
+export const currentLook = () => look;
+export const onLook = (listener: () => void) => (listeners.add(listener), () => void listeners.delete(listener));
+export const useLook = () => useSyncExternalStore(onLook, currentLook);
 
 export function themeOf(l: Look): Theme {
   const dark = l.appearance === "dark" || (l.appearance === "system" && system.matches);
@@ -90,9 +93,12 @@ export function applyLook() {
     family ? root.style.setProperty(name, `"${family}", var(${name}-default)`) : root.style.removeProperty(name);
   font("--ui-font", look.font);
   font("--code-font", look.monoFont);
+  // An emulator draws on a canvas, where variables don't work.
+  root.style.setProperty("--code-font-resolved", getComputedStyle(root).getPropertyValue("--code-font"));
   root.style.setProperty("--screen-size", `${look.monoSize / 16}rem`);
   root.style.setProperty("--screen-weight", String(look.monoWeight));
-  root.style.setProperty("--screen-line", String(look.monoLine / 100));
+  root.style.setProperty("--screen-bold", String(Math.min(900, look.monoWeight + 300)));
+  root.style.setProperty("--screen-line", String((1.25 * look.lineHeight) / 100));
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = colors.bg;
 }
 

@@ -7,6 +7,7 @@ export default defineConfig({
   server: {
     // Same host as the bridge, so that its login cookie works here too.
     host: "127.0.0.1",
-    proxy: { "/api": process.env.BRIDGE_URL ?? "http://127.0.0.1:8787" },
+    // The bridge only takes WebSockets from its own page, which it knows by the unchanged host.
+    proxy: { "/api": { target: process.env.BRIDGE_URL ?? "http://127.0.0.1:8787", ws: true, changeOrigin: false } },
   },
 });

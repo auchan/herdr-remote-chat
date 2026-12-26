@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
+import { parseAnsi, plainText } from "./ansi";
 import { markOf, tidyPath } from "./format";
 import { describe, en, wordsFor, zh } from "./i18n";
+import { isTyping, sequenceOf } from "./live";
 import {
   activeTab, addTab, arrange, closeIn, closePane, closeTab, dropOn, followHerdr, type Layout, layoutOf, moveTab, ONE_TAB, openAddresses, panesOf,
   parseWorkspace, resizeSplit, reveal, selectSpace, showIn, splitPane, toNewTab,
@@ -185,4 +187,24 @@ test("a split of three keeps its proportions", () => {
 test("paths are short and space colours valid", () => {
   expect(["C:\\Users\\me\\x", "/home/me", "/Users/me/a", "/homely/me"].map(tidyPath)).toEqual(["~\\x", "~", "~/a", "/homely/me"]);
   expect([markOf("ansi4", 0), markOf("#ff0000", 0), markOf(null, 1), markOf("url(x)", 6)]).toEqual(["var(--ansi4)", "#ff0000", "var(--ansi3)", "var(--ansi6)"]);
+});
+
+test("colour codes become styles", () => {
+  const E = "\x1b[";
+  expect(parseAnsi(`a${E}1;31mb${E}22;39mc${E}38;5;208md${E}48;2;1;2;3me${E}0m${E}7mf${E}m${E}38:2::9:8:7;4:3mg\n`)).toEqual([
+    { text: "a", style: undefined },
+    { text: "b", style: { fontWeight: "var(--screen-bold)", color: "var(--ansi1)" } },
+    { text: "c", style: undefined },
+    { text: "d", style: { color: "rgb(255 135 0)" } },
+    { text: "e", style: { color: "rgb(255 135 0)", background: "rgb(1 2 3)" } },
+    { text: "f", style: { color: "var(--bg)", background: "var(--screen)" } },
+    { text: "g\n", style: { color: "rgb(9 8 7)", textDecoration: "underline" } },
+  ]);
+  expect(plainText(`${E}1;97m❯ 1. Yes${E}0m`)).toBe("❯ 1. Yes");
+});
+
+test("only what a person does counts as typing", () => {
+  expect(["a", "\x1b[A", "\x1b[<0;3;4M", "\x1b[<65;3;4M", "\x1b[<32;3;4M"].every(isTyping)).toBe(true);
+  expect(["\x1b[I", "\x1b[O", "\x1b[<35;3;4M", "\x1b[<39;3;4M"].some(isTyping)).toBe(false);
+  expect([sequenceOf("up", false), sequenceOf("up", true), sequenceOf("ctrl+c", false), sequenceOf("enter", false)]).toEqual(["\x1b[A", "\x1bOA", "\x03", "\r"]);
 });

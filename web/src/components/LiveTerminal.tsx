@@ -1,0 +1,190 @@
+import "@xterm/xterm/css/xterm.css";
+import { ImageAddon } from "@xterm/addon-image";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { type ITheme, Terminal as Emulator } from "@xterm/xterm";
+import { Scaling } from "lucide-react";
+import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import { w } from "../lib/i18n";
+import { isTyping, LiveConnection, sequenceOf } from "../lib/live";
+import { type Look, themeOf, touch, useLook } from "../lib/look";
+
+// The terminal as in Herdr: drawn here from the program's own output, colours, images and all.
+
+export interface LiveHandle {
+  press: (key: string) => void;
+}
+
+/** Smaller than this, it scrolls instead. */
+const MIN_FONT = 7;
+const PAD = 10;
+
+function colorsOf(look: Look): ITheme {
+  const { colors: c } = themeOf(look);
+  return {
+    background: c.bg, foreground: c.screen, cursor: c.screen, cursorAccent: c.bg, selectionBackground: c.selection,
+    black: c.ansi0, red: c.ansi1, green: c.ansi2, yellow: c.ansi3, blue: c.ansi4, magenta: c.ansi5, cyan: c.ansi6, white: c.ansi7,
+    brightBlack: c.ansi8, brightRed: c.ansi9, brightGreen: c.ansi10, brightYellow: c.ansi11, brightBlue: c.ansi12,
+    brightMagenta: c.ansi13, brightCyan: c.ansi14, brightWhite: c.ansi15,
+  };
+}
+
+const fontOf = (look: Look) => ({
+  fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--code-font-resolved") || "monospace",
+  fontWeight: look.monoWeight as 400,
+  fontWeightBold: Math.min(900, look.monoWeight + 300) as 700,
+  lineHeight: look.lineHeight / 100,
+});
+
+/** herdr-core answers what programs ask their terminal. Our answers would reach them as typing. */
+function answerNothing(term: Emulator) {
+  const swallow = () => true;
+  const { parser } = term;
+  for (const id of [{ final: "c" }, { prefix: ">", final: "c" }, { prefix: "=", final: "c" }, { final: "n" }, { prefix: "?", final: "n" },
+    { prefix: ">", final: "q" }, { intermediates: "$", final: "p" }, { prefix: "?", intermediates: "$", final: "p" }, { prefix: "?", final: "u" }])
+    parser.registerCsiHandler(id, swallow);
+  parser.registerDcsHandler({ intermediates: "$", final: "q" }, swallow);
+  parser.registerDcsHandler({ intermediates: "+", final: "q" }, swallow);
+  for (const id of [4, 10, 11, 12]) parser.registerOscHandler(id, (data) => data.includes("?"));
+}
+
+export default function LiveTerminal({ address, shown, handle, onFail }: {
+  address: string;
+  /** Behind another tab it needs no connection. */
+  shown: boolean;
+  handle: React.Ref<LiveHandle>;
+  onFail: () => void;
+}) {
+  const look = useLook();
+  const box = useRef<HTMLDivElement>(null);
+  const host = useRef<HTMLDivElement>(null);
+  const live = useRef<{ term: Emulator; link: LiveConnection | null; layOut: () => void } | null>(null);
+  const [state, setState] = useState<"connecting" | "open" | "ended" | "failed">("connecting");
+  const [foreign, setForeign] = useState(false);
+  const fail = useRef(onFail);
+  fail.current = onFail;
+  const latest = useRef(look);
+  latest.current = look;
+
+  useImperativeHandle(handle, () => ({
+    press: (key) => live.current?.link?.type(sequenceOf(key, live.current.term.modes.applicationCursorKeysMode)),
+  }), []);
+
+  useEffect(() => {
+    const term = new Emulator({
+      ...fontOf(latest.current),
+      allowProposedApi: true, cursorBlink: true, scrollback: 2000, theme: colorsOf(latest.current),
+      // For keys such as Shift+Enter, where a program asks for them.
+      vtExtensions: { kittyKeyboard: true, win32InputMode: true },
+    });
+    answerNothing(term);
+    term.open(host.current!);
+    term.loadAddon(new Unicode11Addon());
+    term.unicode.activeVersion = "11";
+    term.loadAddon(new ImageAddon());
+    // Phones are spared the graphics processor; there, and without WebGL, it is drawn as ordinary text.
+    if (!touch.matches) {
+      try {
+        const webgl = new WebglAddon();
+        webgl.onContextLoss(() => webgl.dispose());
+        term.loadAddon(webgl);
+      } catch { /* no WebGL here */ }
+    }
+
+    term.attachCustomKeyEventHandler((e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (mod && !e.altKey && key === "v") return false; // the browser pastes
+      if (mod && !e.altKey && key === "c" && (e.shiftKey || term.hasSelection())) {
+        if (e.type === "keydown" && term.hasSelection()) {
+          e.preventDefault();
+          void navigator.clipboard?.writeText(term.getSelection());
+          term.clearSelection();
+        }
+        return false;
+      }
+      return true;
+    });
+    term.onData((data) => isTyping(data) && live.current?.link?.type(data));
+
+    /** Tells the service what would fit at the chosen size, and shows what there is as large as it can. */
+    const layOut = (passes = 3) => {
+      const { width, height } = box.current!.getBoundingClientRect();
+      const cell = term.dimensions?.css.cell;
+      if (!cell?.width || width < 40 || height < 40) return;
+      const { monoSize, zoom } = latest.current;
+      const wanted = (monoSize * zoom) / 100;
+      const now = term.options.fontSize!;
+      const [w1, h1] = [cell.width / now, cell.height / now];
+      const [room, tall] = [width - 2 * PAD, height - PAD];
+      const fits: [number, number] = [Math.max(20, Math.floor(room / (w1 * wanted))), Math.max(5, Math.floor(tall / (h1 * wanted)))];
+      live.current?.link?.size(...fits);
+      setForeign(term.cols !== fits[0] || term.rows !== fits[1]);
+      const size = Math.max(MIN_FONT, Math.min(wanted, room / (term.cols * w1), tall / (term.rows * h1)));
+      const next = Math.floor(size * 5) / 5;
+      if (next === now || !passes) return;
+      term.options.fontSize = next;
+      // Cells are rounded to whole pixels, so measure again.
+      requestAnimationFrame(() => live.current?.term === term && layOut(passes - 1));
+    };
+    live.current = { term, link: null, layOut };
+    const watcher = new ResizeObserver(() => requestAnimationFrame(() => layOut()));
+    watcher.observe(box.current!);
+    return () => {
+      watcher.disconnect();
+      live.current = null;
+      term.dispose();
+    };
+  }, [address]);
+
+  useEffect(() => {
+    if (!shown || !live.current) return;
+    const { term, layOut } = live.current;
+    const link = new LiveConnection(address, {
+      onState: (next) => (next === "failed" ? fail.current() : setState(next)),
+      onOutput: (bytes, first, drawn) => {
+        if (first) term.reset();
+        term.write(bytes, drawn);
+      },
+      // In its turn: what came before is still for the old size.
+      onSize: (cols, rows) => term.write("", () => {
+        term.resize(cols, rows);
+        layOut();
+      }),
+    });
+    live.current.link = link;
+    layOut();
+    return () => {
+      link.close();
+      if (live.current) live.current.link = null;
+    };
+  }, [address, shown]);
+
+  useEffect(() => {
+    const { term, layOut } = live.current ?? {};
+    if (!term) return;
+    term.options.theme = colorsOf(look);
+    Object.assign(term.options, fontOf(look));
+    const frame = requestAnimationFrame(() => layOut?.());
+    return () => cancelAnimationFrame(frame);
+  }, [look]);
+
+  return (
+    <div className="group/live relative min-h-0 flex-1">
+      <div ref={box} className="absolute inset-0 overflow-auto overscroll-contain">
+        <div ref={host} className="w-max px-[10px] pt-1" />
+      </div>
+      {state !== "open" && <p role="status" className="pointer-events-none absolute inset-x-0 top-2 text-center text-[0.8125rem] text-faint">{state === "ended" ? w.terminalGone : w.connecting}</p>}
+      {state === "open" && foreign && (
+        <button
+          type="button"
+          title={w.fitHereAbout}
+          onClick={() => live.current?.link?.fit()}
+          className="absolute right-4 bottom-3 flex items-center gap-1.5 rounded-md border border-line bg-raised px-2 py-1 text-[0.75rem] text-muted opacity-0 shadow-sm group-hover/live:opacity-100 hover:text-fg focus-visible:opacity-100 touch:min-h-10 touch:opacity-90"
+        >
+          <Scaling size="0.8125rem" />{w.fitHere}
+        </button>
+      )}
+    </div>
+  );
+}

@@ -92,7 +92,7 @@ export interface SyncUpdate {
 export interface Position {
   agents: number;
   access: number;
-  views: { address: string; epoch: string; rev: number; screen: string; terminal: boolean }[];
+  views: { address: string; epoch: string; rev: number; screen: string; terminal: boolean; live: boolean }[];
 }
 
 export interface SessionSummary {

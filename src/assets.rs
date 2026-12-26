@@ -8,7 +8,8 @@ use rust_embed::RustEmbed;
 #[folder = "web/dist"]
 struct Dist;
 
-const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; \
+/// The terminal's image decoders are WebAssembly.
+const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; \
                    object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 
 pub async fn serve(uri: Uri) -> Response {

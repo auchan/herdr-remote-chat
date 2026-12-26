@@ -1,0 +1,125 @@
+// The connection of one live terminal. It carries the program's own output, so an emulator can draw it.
+
+export interface LiveEvents {
+  /** The program's output. Call `drawn` once it is on screen, which lets more come. */
+  onOutput: (bytes: Uint8Array, first: boolean, drawn: () => void) => void;
+  onSize: (cols: number, rows: number) => void;
+  onState: (state: "connecting" | "open" | "ended" | "failed") => void;
+}
+
+const [OUTPUT, SIZE] = [0, 3];
+/** Without a single byte in so many tries, something on the way doesn't let it through. */
+const TRIES = 3;
+
+export class LiveConnection {
+  private socket: WebSocket | null = null;
+  private fits: [number, number] | null = null;
+  private retry: ReturnType<typeof setTimeout> | undefined;
+  private failures = 0;
+  private stopped = false;
+
+  constructor(private address: string, private events: LiveEvents) {
+    document.addEventListener("visibilitychange", this.visible);
+    window.addEventListener("online", this.visible);
+    this.visible();
+  }
+
+  /** A hidden page would only drain the battery. */
+  private visible = () => {
+    if (this.stopped) return;
+    if (document.hidden) this.drop();
+    else if (!this.socket) this.open();
+  };
+
+  private open() {
+    clearTimeout(this.retry);
+    this.events.onState("connecting");
+    const url = new URL(`/api/terminal?address=${encodeURIComponent(this.address)}`, location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(url);
+    this.socket = socket;
+    socket.binaryType = "arraybuffer";
+    let first = true;
+    socket.onopen = () => this.fits && this.say({ size: this.fits });
+    socket.onmessage = ({ data }) => {
+      if (typeof data === "string") {
+        const { closed } = JSON.parse(data) as { closed?: string; error?: string };
+        if (closed !== undefined) {
+          this.stopped = true;
+          this.events.onState("ended");
+        }
+        return;
+      }
+      const bytes = new Uint8Array(data as ArrayBuffer);
+      const body = bytes.subarray(1);
+      if (bytes[0] === SIZE) {
+        const view = new DataView(body.buffer, body.byteOffset);
+        this.events.onSize(view.getUint16(0, true), view.getUint16(2, true));
+      } else if (bytes[0] === OUTPUT) {
+        this.events.onOutput(body, first, () => this.socket === socket && this.say({ ack: body.length }));
+        if (first) this.events.onState("open");
+        first = false;
+        this.failures = 0;
+      }
+    };
+    socket.onclose = () => {
+      if (this.socket !== socket) return;
+      this.socket = null;
+      if (this.stopped || document.hidden) return;
+      if (++this.failures >= TRIES) this.events.onState("failed");
+      this.retry = setTimeout(() => this.open(), Math.min(15_000, 500 * 2 ** this.failures));
+    };
+  }
+
+  private drop() {
+    clearTimeout(this.retry);
+    const socket = this.socket;
+    this.socket = null;
+    socket?.close();
+  }
+
+  private say(message: { ack: number } | { size: [number, number] } | "fit") {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+  }
+
+  type(text: string) {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(new TextEncoder().encode(text));
+  }
+
+  /** What fits here; the terminal takes it on if nobody else has it open. */
+  size(cols: number, rows: number) {
+    if (this.fits?.[0] === cols && this.fits[1] === rows) return;
+    this.fits = [cols, rows];
+    this.say({ size: this.fits });
+  }
+
+  /** Make the terminal fit here, also for those who have it open elsewhere. */
+  fit() {
+    this.say("fit");
+  }
+
+  close() {
+    this.stopped = true;
+    document.removeEventListener("visibilitychange", this.visible);
+    window.removeEventListener("online", this.visible);
+    this.drop();
+  }
+}
+
+const NAMED: Record<string, string> = { enter: "\r", esc: "\x1b", tab: "\t", "shift+tab": "\x1b[Z", backspace: "\x7f", space: " " };
+const ARROWS: Record<string, string> = { up: "A", down: "B", right: "C", left: "D" };
+
+/** What a key of the on-screen row types. */
+export function sequenceOf(key: string, applicationCursor: boolean): string {
+  if (ARROWS[key]) return `\x1b${applicationCursor ? "O" : "["}${ARROWS[key]}`;
+  const ctrl = /^ctrl\+([a-z])$/.exec(key);
+  if (ctrl) return String.fromCharCode(ctrl[1]!.charCodeAt(0) - 96);
+  return NAMED[key] ?? key;
+}
+
+/** Reports the emulator makes by itself, which nobody typed: focus, and the pointer passing over. */
+export function isTyping(data: string): boolean {
+  if (data === "\x1b[I" || data === "\x1b[O") return false;
+  const mouse = /^\x1b\[<(\d+);\d+;\d+[Mm]$/.exec(data);
+  return !mouse || (Number(mouse[1]) & 35) !== 35;
+}
