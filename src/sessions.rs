@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -56,8 +57,8 @@ pub fn find_session(home: &Path, facts: &TerminalFacts) -> Option<SessionMatch> 
         }
         Provider::Codex => {
             let logs = codex_logs(home);
-            let recent = &logs[..logs.len().min(40)];
-            if let Some(path) = facts.pid.and_then(|pid| open_files::held_by(pid, recent)) {
+            let recent: Vec<PathBuf> = logs.iter().filter(|p| !is_side_thread(p)).take(40).cloned().collect();
+            if let Some(path) = facts.pid.and_then(|pid| open_files::held_by(pid, &recent)) {
                 return found(path, MatchKind::Exact);
             }
             let in_cwd =
@@ -125,6 +126,20 @@ fn codex_logs(home: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Codex runs helpers, such as the reviewer of its approvals, as threads with logs of their own. The
+/// same process holds those open and often wrote to them last, but nobody talks to them.
+fn is_side_thread(path: &Path) -> bool {
+    static KNOWN: LazyLock<Mutex<HashMap<PathBuf, bool>>> = LazyLock::new(Default::default);
+    if let Some(known) = KNOWN.lock().unwrap().get(path) {
+        return *known;
+    }
+    // Without its first line yet, ask again next time.
+    let Some(first) = read_first_record(path) else { return false };
+    let side = first.pointer("/payload/source/subagent").is_some_and(|s| !s.is_null());
+    KNOWN.lock().unwrap().insert(path.to_path_buf(), side);
+    side
+}
+
 fn codex_cwd(path: &Path) -> Option<String> {
     read_first_record(path)?.pointer("/payload/cwd").and_then(Value::as_str).map(str::to_string)
 }
@@ -172,7 +187,8 @@ pub fn list_sessions(home: &Path, provider: Provider, max: usize) -> Vec<Session
             .collect(),
     };
     sort_newest(&mut paths);
-    paths.truncate(max);
+    let paths: Vec<PathBuf> =
+        paths.into_iter().filter(|p| provider != Provider::Codex || !is_side_thread(p)).take(max).collect();
     let names = if provider == Provider::Codex { codex_thread_names(home) } else { HashMap::new() };
     paths
         .into_iter()

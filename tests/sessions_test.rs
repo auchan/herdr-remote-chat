@@ -1,5 +1,7 @@
 use herdr_remote_chat::parsers::Provider;
-use herdr_remote_chat::sessions::{MatchKind, TerminalFacts, find_session, is_session_log, is_unwritten};
+use herdr_remote_chat::sessions::{
+    MatchKind, TerminalFacts, find_session, is_session_log, is_unwritten, list_sessions,
+};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -64,6 +66,24 @@ fn codex_matches_thread_name_then_directory() {
     let guess = find("F:/lab", "旧名 | lab").unwrap();
     assert_eq!((guess.path, guess.kind), (newest, MatchKind::Directory));
     assert_eq!(find("F:/other", "大教堂 | other"), None);
+}
+
+#[test]
+fn codex_helpers_are_not_the_conversation() {
+    let home = tempdir().unwrap();
+    let home = home.path();
+    let mine = write(home, ".codex/sessions/a.jsonl", "{\"payload\":{\"cwd\":\"F:/lab\",\"source\":\"cli\"}}\n", 100);
+    let helper = "{\"payload\":{\"cwd\":\"F:/lab\",\"source\":{\"subagent\":{\"other\":\"guardian\"}}}}\n";
+    let helper = write(home, ".codex/sessions/b.jsonl", helper, 1);
+
+    let find = |pid| find_session(home, &facts(Provider::Codex, pid, "F:/lab", "")).unwrap();
+    assert_eq!((find(4).path, find(4).kind), (mine.clone(), MatchKind::Directory));
+    // One process has both open.
+    let _held = (File::open(&mine).unwrap(), File::open(&helper).unwrap());
+    let found = find(std::process::id());
+    assert_eq!((found.path, found.kind), (mine.clone(), MatchKind::Exact));
+    let listed: Vec<_> = list_sessions(home, Provider::Codex, 9).into_iter().map(|s| s.file_path).collect();
+    assert_eq!(listed, [mine]);
 }
 
 #[test]
