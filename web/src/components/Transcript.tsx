@@ -124,7 +124,9 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
 
   const working = terminal.status === "working";
   const last = turns.at(-1);
-  const busyInSteps = last?.role === "assistant" && last.blocks.at(-1)?.type === "steps";
+  const end = last?.role === "assistant" ? last.blocks.at(-1) : undefined;
+  // That step's own line shows it then, and one is enough.
+  const stepRuns = end?.type === "steps" && end.steps.some((s) => s.type === "tool" && s.tool.output === undefined);
   return (
     <div className="relative min-h-0 flex-1">
       <div
@@ -149,7 +151,7 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
             {turns.map((turn) => <TurnView key={turn.key} turn={turn} live={working && turn === last} />)}
             {chat.outgoing.map((message) => <OutgoingView key={message.key} address={terminal.address} message={message} />)}
           </PictureViewer>
-          {working && !busyInSteps && (
+          {working && !stepRuns && (
             <div className="flex items-center gap-2 text-sm">
               <Spinner size="0.875rem" className="text-warn" />
               <span className="shimmer truncate">{terminal.statusMsg || w.working}</span>
