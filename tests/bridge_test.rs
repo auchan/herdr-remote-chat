@@ -11,7 +11,7 @@ use herdr_remote_chat::hc::{
 use herdr_remote_chat::launch::{agent_argv, command_of, found_in};
 use herdr_remote_chat::live::{Sizing, Typed, attached, styled_lines};
 use herdr_remote_chat::pictures::Sent;
-use herdr_remote_chat::server::{router, same_origin, shows, unsent};
+use herdr_remote_chat::server::{router, same_origin, shows};
 use herdr_remote_chat::spaces::{Documents, Node, branch_of, spaces_of};
 use herdr_remote_chat::sync::{Position, View, earlier_messages, wait_for_update};
 use http_body_util::BodyExt;
@@ -553,24 +553,4 @@ fn typing_that_waited_too_long_is_thrown_away() {
     typed.add(b"\r", now);
     assert_eq!(typed.take(late), None);
     assert!(!typed.add(&vec![0; Typed::MOST], now) && typed.add(b"x", now));
-}
-
-#[test]
-fn a_message_left_in_the_input_of_codex_is_noticed() {
-    let text = "Look at this:\n• one\nthe second line, which is long enough to be wrapped somewhere";
-    let input = "\u{203a} Look at this:\n  • one\n  the second line, which is long\n  enough to be wrapped somewhere\n";
-    let foot = "\n  GPT-6.3 medium · main · 258K window\n";
-    assert!(unsent(&format!("\u{203a} ping\n\n• pong\n\n{input}{foot}"), text));
-    assert!(
-        unsent(&format!("  enough to be wrapped somewhere\n{foot}"), "enough to be wrapped somewhere"),
-        "its top is out of sight"
-    );
-    assert!(!unsent(&format!("{input}\n• Working (0s)\n\n\u{203a} Ask Codex to do anything\n{foot}"), text));
-    assert!(!unsent(&format!("{input}\n\u{203a} Ask Codex to do anything\n{foot}"), text));
-    let asked = "  Would you like to run the following command?\n\u{203a} 1. Yes, proceed (y)\n  2. No (esc)\n";
-    assert!(!unsent(&format!("{input}\n{asked}"), text), "an Enter would say yes");
-    assert!(!unsent(asked, "yes") && !unsent(foot, text) && !unsent(input, ""));
-    let long = "x".repeat(3000);
-    assert!(unsent(&format!("\u{203a} [Pasted Content 3000 chars]\n{foot}"), &long));
-    assert!(!unsent(&format!("\u{203a} [Pasted Content 3000 chars]\n\n\u{203a} Ask Codex\n{foot}"), &long));
 }

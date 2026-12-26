@@ -373,8 +373,11 @@ pub async fn read_screen(address: &str, history: u32) -> Result<String, Failure>
     Ok(text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim_end().to_string())
 }
 
-pub async fn send_text(address: &str, text: &str) -> Result<(), Failure> {
-    hc(&["send", "--", address, text], Duration::from_secs(20)).await.map(drop)
+/// Whether the agent, which was not at work, began with it within some seconds.
+pub async fn send_text(address: &str, text: &str) -> Result<bool, Failure> {
+    let out = hc(&["send", "--json", "--", address, text], Duration::from_secs(20)).await?;
+    let sent: Value = serde_json::from_str(&out).unwrap_or_default();
+    Ok(sent["started"] == true && sent["status"] != "working")
 }
 
 pub async fn mark_seen(address: &str, turn: u64) -> Result<(), Failure> {

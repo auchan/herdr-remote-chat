@@ -358,7 +358,7 @@ impl Hand<'_> {
         self.leave().await;
         let mut sending = std::pin::pin!(hc::send_text(self.address, command));
         tokio::select! {
-            sent = &mut sending => sent?,
+            sent = &mut sending => drop(sent?),
             found = self.until(Duration::from_secs(20), &look) => return found,
         }
         self.until(Duration::from_secs(3), look).await

@@ -346,6 +346,11 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
     {
         Hand { provider, address: &body.address }.leave().await;
     }
+    // For seconds after a longer paste, Codex takes an Enter for part of it, and the message stays in
+    // its input. Another one, after a pause, sends it. With nothing there it does nothing, and while
+    // the agent asks something, herdr-core refuses it.
+    let swallows = provider == Some(Provider::Codex) && text.len() > 100;
+    const PAUSE: Duration = Duration::from_secs(3);
     if !body.pictures.is_empty() {
         if terminal.status == "blocked" {
             return Err(Failure { code: Some(hc::EXIT_BLOCKED), message: String::new() }.into());
@@ -360,10 +365,10 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
             }
             // Other programs have no words for pictures that we know.
             Pasted::Taken | Pasted::Unconfirmed => {
-                // Codex ignores the Enter of `hc send` when there are pictures.
                 hc::send_keys(&body.address, &["enter".to_string()]).await?;
-                if provider == Some(Provider::Codex) {
-                    see_off(&body.address, &typed).await?;
+                if swallows {
+                    tokio::time::sleep(PAUSE).await;
+                    let _ = hc::send_text(&body.address, " ").await;
                 }
                 return Ok(Json(json!({ "ok": true })));
             }
@@ -372,57 +377,15 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
         text = [&[text], &body.pictures[..]].concat().join("\n").trim().to_string();
     }
     drop(typing);
-    hc::send_text(&body.address, &text).await?;
-    if provider == Some(Provider::Codex) {
-        let _typing = app.hold_typing(&body.address).await;
-        see_off(&body.address, &text).await?;
+    let began = hc::send_text(&body.address, &text).await?;
+    if swallows && !began {
+        // `hc send` has waited for the agent to begin, unless it was at work.
+        if terminal.status == "working" {
+            tokio::time::sleep(PAUSE).await;
+        }
+        let _ = hc::send_text(&body.address, " ").await;
     }
     Ok(Json(json!({ "ok": true })))
-}
-
-/// Codex takes an Enter that comes right after a longer paste for part of it, and the message stays
-/// in its input. Presses it again, but only while the message is seen there: anything else, such as
-/// a question that came up, would be answered by it.
-async fn see_off(address: &str, text: &str) -> Result<(), ApiError> {
-    for _ in 0..4 {
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        if !unsent(&hc::read_screen(address, 0).await?, text) {
-            return Ok(());
-        }
-        hc::send_keys(address, &["enter".to_string()]).await?;
-    }
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    if unsent(&hc::read_screen(address, 0).await?, text) {
-        let message = "The agent did not take the message. It waits unsent in its terminal: check it there.";
-        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "unsent", message));
-    }
-    Ok(())
-}
-
-/// Whether Codex's screen has this message in the input, which is the last thing on it but for the
-/// line about the model. Once sent, the input is below the message, with its own "›".
-pub fn unsent(screen: &str, text: &str) -> bool {
-    let words = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
-    let is_new = |line: &&str| line.trim_start().starts_with(['›', '•', '■', '⚠']);
-    let lines: Vec<&str> = screen.lines().collect();
-    // A long paste is only named.
-    let named = lines.iter().rev().find(|line| is_new(line)).is_some_and(|line| {
-        line.trim_start().starts_with('›') && line.contains("[Pasted Content ") && text.chars().count() > 500
-    });
-    let text = words(text);
-    let end: String = text.chars().skip(text.chars().count().saturating_sub(60)).collect();
-    if end.is_empty() || named {
-        return named;
-    }
-    // The last line from which on the end of the message is still to be seen.
-    let Some(from) = (0..lines.len()).rev().find(|&i| words(&lines[i..].concat()).contains(&end)) else {
-        return false;
-    };
-    let mut to = from;
-    while !words(&lines[from..=to].concat()).contains(&end) {
-        to += 1;
-    }
-    !lines[to + 1..].iter().any(is_new)
 }
 
 #[derive(Deserialize)]

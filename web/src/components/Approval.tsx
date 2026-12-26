@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { plainText } from "../lib/ansi";
 import { api } from "../lib/api";
 import { w } from "../lib/i18n";
@@ -17,7 +17,7 @@ export function Approval({ terminal, screen: styled, onOpenTerminal }: { termina
     setError(null);
   }, [screen]);
 
-  const press = async (keys: string[], expect: string[]) => {
+  const press = async (keys: string[], expect: string[] = []) => {
     setBusy(true);
     setError(null);
     try {
@@ -30,7 +30,12 @@ export function Approval({ terminal, screen: styled, onOpenTerminal }: { termina
     }
   };
 
-  const excerpt = prompt?.question ?? screen?.split("\n").slice(-16).join("\n");
+  // Without buttons for its options, all there is to see, from the end.
+  const excerpt = prompt?.question ?? screen?.trim();
+  const box = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    if (!prompt) box.current?.scrollTo(0, box.current.scrollHeight);
+  }, [screen]);
   return (
     <section
       aria-label={w.waiting}
@@ -43,7 +48,7 @@ export function Approval({ terminal, screen: styled, onOpenTerminal }: { termina
         </div>
         {screen === null ?
           <p className="mt-2 text-sm text-muted">{w.reading}</p>
-        : <pre className="mt-3 max-h-[32dvh] overflow-auto rounded-xl bg-side px-3.5 py-3 font-mono text-[0.78125rem] leading-[1.55] whitespace-pre-wrap">{excerpt}</pre>}
+        : <pre ref={box} className="mt-3 max-h-[32dvh] overflow-auto rounded-xl bg-side px-3.5 py-3 font-mono text-[0.78125rem] leading-[1.55] whitespace-pre-wrap">{excerpt}</pre>}
         {error && <p role="alert" className="mt-2 text-sm text-bad">{error}</p>}
         {prompt ?
           <div className="mt-3 flex flex-col gap-2">
@@ -59,13 +64,10 @@ export function Approval({ terminal, screen: styled, onOpenTerminal }: { termina
               </Button>
             ))}
           </div>
-        : screen !== null && <p className="mt-3 text-sm text-muted">{w.notWhole}</p>}
-        {prompt || screen === null ?
-          <button type="button" className="mt-2 min-h-9 text-sm text-muted hover:text-fg" onClick={onOpenTerminal}>
-            {w.useTerminal}
-          </button>
-          // Keys pressed here would answer what isn't seen here.
-        : <Button variant="primary" className="mt-3 w-full" onClick={onOpenTerminal}>{w.useTerminal}</Button>}
+        : screen !== null && <KeyRow disabled={busy} onPress={(key) => void press([key])} />}
+        <button type="button" className="mt-2 min-h-9 text-sm text-muted hover:text-fg" onClick={onOpenTerminal}>
+          {w.useTerminal}
+        </button>
       </div>
     </section>
   );
