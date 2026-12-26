@@ -6,12 +6,19 @@ import {
   panesOf, parseWorkspace, patchTab, resizeSplit, reveal, selectSpace, selectTab, type Side, type Split, splitPane, type Tab,
   toNewTab, type Workspace,
 } from "./panes";
-import { mergeMessages } from "./turns";
+import { mergeMessages, sameMessage } from "./turns";
 import type { AccessStatus, ChatUpdate, Message, Position, Space, SyncUpdate, Terminal } from "./types";
+
+/** A picture already on the terminal's machine, and one to show here meanwhile. */
+export interface SentPicture {
+  path: string;
+  url: string;
+}
 
 export interface Outgoing {
   key: number;
   text: string;
+  pictures: SentPicture[];
   state: "sending" | "sent" | "failed";
   error?: string;
   /** Newest message when it was sent; its own log record comes later. */
@@ -98,8 +105,6 @@ export function useStore<T>(select: (state: State) => T): T {
 
 export const useChat = (address: string) => useStore((s) => s.chats[address] ?? EMPTY_CHAT);
 
-const same = (a: string, b: string) => a.replace(/\s+/g, "") === b.replace(/\s+/g, "");
-
 function applyUpdate(update: SyncUpdate) {
   if (update.agents) {
     revisions.agents = update.agents.rev;
@@ -122,7 +127,7 @@ function applyUpdate(update: SyncUpdate) {
     updateChat(chat.address, (old) => {
       const messages = mergeMessages(old.messages, chat);
       const arrived = (o: Outgoing) =>
-        messages.some((m) => m.id > o.after && m.role === "user" && same(m.text ?? "", o.text));
+        messages.some((m) => m.id > o.after && m.role === "user" && sameMessage(m, o));
       return {
         epoch: chat.epoch,
         rev: chat.rev,
@@ -331,15 +336,15 @@ export function setTerminalView(address: string, on: boolean) {
 
 let nextKey = 1;
 
-export async function sendText(address: string, text: string) {
+export async function sendText(address: string, text: string, pictures: SentPicture[] = []) {
   const key = nextKey++;
   const change = (patch: Partial<Outgoing>) =>
     updateChat(address, (c) => ({ outgoing: c.outgoing.map((o) => (o.key === key ? { ...o, ...patch } : o)) }));
   updateChat(address, (c) => ({
-    outgoing: [...c.outgoing, { key, text, state: "sending", after: c.messages.at(-1)?.id ?? -1 }],
+    outgoing: [...c.outgoing, { key, text, pictures, state: "sending", after: c.messages.at(-1)?.id ?? -1 }],
   }));
   try {
-    await api.send(address, text);
+    await api.send(address, text, pictures.map((p) => p.path));
     change({ state: "sent" });
     // Normally the log record replaces it. Commands leave none, and other machines have no log here.
     setTimeout(() => dismiss(address, key), state.chats[address]?.match ? 60_000 : 4_000);

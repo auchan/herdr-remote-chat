@@ -161,7 +161,12 @@ pub fn apply_event(records: &mut Records, line: &Value) -> Applied {
     match (params["type"].as_str(), known, params["data"].as_object()) {
         (Some("doc"), _, _) => Applied::Spaces,
         (Some("size"), _, _) => Applied::Nothing,
-        (Some("status" | "turn" | "title" | "labels"), Some(record), Some(data)) => {
+        // Its `state` is how the turn went. A record's own `state` says whether the terminal lives.
+        (Some("turn"), Some(record), Some(data)) => {
+            record.extend(data.iter().filter(|(key, _)| *key != "state").map(|(k, v)| (k.clone(), v.clone())));
+            Applied::Changed
+        }
+        (Some("status" | "title" | "labels"), Some(record), Some(data)) => {
             record.extend(data.clone());
             Applied::Changed
         }
@@ -300,6 +305,16 @@ pub async fn read_screen(address: &str, history: u32) -> Result<String, Failure>
 
 pub async fn send_text(address: &str, text: &str) -> Result<(), Failure> {
     hc(&["send", "--", address, text], Duration::from_secs(20)).await.map(drop)
+}
+
+/// Puts a file beside the terminal, on its machine, where it stays as long as the terminal. Returns
+/// its path there.
+pub async fn put(address: &str, file: &Path) -> Result<String, Failure> {
+    let file = file.to_string_lossy();
+    let out = hc(&["put", "--json", "--", address, &file], Duration::from_secs(90)).await?;
+    let landed: Value = serde_json::from_str(&out).unwrap_or_default();
+    let path = landed["path"].as_str().ok_or_else(|| "hc did not say where the file is".to_string())?;
+    Ok(path.to_string())
 }
 
 pub async fn send_keys(address: &str, keys: &[String]) -> Result<(), Failure> {

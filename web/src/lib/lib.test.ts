@@ -10,7 +10,7 @@ import {
 
 const ONE_PANE: Layout = { id: 1, address: null };
 import { findPrompt } from "./prompt";
-import { countDiff, mergeMessages, summarize, toTurns } from "./turns";
+import { sameMessage, countDiff, mergeMessages, summarize, toTurns } from "./turns";
 import type { Message, Space, Terminal, ToolCall } from "./types";
 
 const tool = (over: Partial<ToolCall>): ToolCall => ({ id: "x", name: "Bash", kind: "command", isError: false, ...over });
@@ -216,4 +216,14 @@ test("only what a person does counts as typing", () => {
   expect(["a", "\x1b[A", "\x1b[<0;3;4M", "\x1b[<65;3;4M", "\x1b[<32;3;4M"].every(isTyping)).toBe(true);
   expect(["\x1b[I", "\x1b[O", "\x1b[<35;3;4M", "\x1b[<39;3;4M"].some(isTyping)).toBe(false);
   expect([sequenceOf("up", false), sequenceOf("up", true), sequenceOf("ctrl+c", false), sequenceOf("enter", false)]).toEqual(["\x1b[A", "\x1bOA", "\x03", "\r"]);
+});
+
+test("a sent message is found in the log, pictures and all", () => {
+  const sent = (text: string, n = 0) => ({ text, pictures: Array(n).fill("p") });
+  expect(sameMessage({ text: "[Image #1] [Image #2] Fix\nthis" }, sent("Fix this", 2))).toBe(true);
+  expect(sameMessage({ text: "Fix this", images: ["1"] }, sent("Fix this", 1))).toBe(true);
+  expect(sameMessage({ images: ["1"] }, sent("", 1))).toBe(true);
+  expect(sameMessage({ text: "[Image #1]" }, sent("", 1))).toBe(true);
+  expect(sameMessage({ text: "" }, sent("", 1))).toBe(false);
+  expect(sameMessage({ text: "[Image #1]" }, sent("[Image #1]"))).toBe(true);
 });

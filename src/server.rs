@@ -7,8 +7,9 @@ use crate::process::Failure;
 use crate::sessions::{self, SessionBinding};
 use crate::sync::{self, HOLD, Position};
 use crate::{access, assets, launch, live, pictures, spaces};
+use axum::body::Bytes;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -69,6 +70,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/status", get(status))
         .route("/api/history", get(history))
         .route("/api/image", get(picture))
+        .route("/api/pictures", post(put_picture).layer(DefaultBodyLimit::max(pictures::MAX_SENT)))
         .route("/api/sessions", get(list_sessions))
         .route("/api/bind", post(bind))
         .route("/api/send", post(send))
@@ -204,6 +206,19 @@ async fn picture(State(app): Shared, Query(q): Query<PictureQuery>) -> Result<Re
     Ok((headers, data).into_response())
 }
 
+/// Puts a picture where the terminal's program can open it, and answers with its path there.
+async fn put_picture(State(app): Shared, Query(q): Query<Target>, headers: HeaderMap, data: Bytes) -> Reply {
+    // Any page may send a form or plain text here with our cookie; a picture it would have to ask for.
+    let named = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
+    let unusable = || ApiError::bad_request("bad_picture", "Only PNG, JPEG, GIF and WebP pictures can be sent");
+    if !named.is_some_and(|mime| mime.starts_with("image/")) {
+        return Err(unusable());
+    }
+    let address = terminal(&app, &q.address)?.address;
+    let file = blocking(move || pictures::Sent::new(&data)).await??.ok_or_else(unusable)?;
+    Ok(Json(json!({ "path": hc::put(&address, file.path()).await? })))
+}
+
 #[derive(Deserialize)]
 struct Target {
     address: String,
@@ -272,21 +287,40 @@ async fn bind(State(app): Shared, Json(body): Json<Bind>) -> Reply {
 struct Outgoing {
     address: String,
     text: String,
+    /// Paths of pictures from `/api/pictures`, to go ahead of the text.
+    #[serde(default)]
+    pictures: Vec<String>,
 }
 
 async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
     /// Windows limits a command line to 32767 UTF-16 units.
     const MAX_UNITS: usize = 30_000;
 
-    terminal(&app, &body.address)?;
-    let text = body.text.trim();
-    if text.is_empty() {
+    let terminal = terminal(&app, &body.address)?;
+    let mut text = body.text.trim().to_string();
+    if body.pictures.len() > 20 || body.pictures.iter().any(|p| p.is_empty() || p.contains(char::is_control)) {
+        return Err(ApiError::bad_request("bad_picture", "These pictures cannot be sent"));
+    }
+    if text.is_empty() && body.pictures.is_empty() {
         return Err(ApiError::bad_request("empty", "There is nothing to send"));
     }
     if text.encode_utf16().count() > MAX_UNITS || text.contains('\0') {
         return Err(ApiError::bad_request("too_long", "The text is too long"));
     }
-    hc::send_text(&body.address, text).await?;
+    if !body.pictures.is_empty() {
+        if terminal.status == "blocked" {
+            return Err(Failure { code: Some(hc::EXIT_BLOCKED), message: String::new() }.into());
+        }
+        // An escape code could end the paste early.
+        let typed = text.replace('\x1b', "");
+        if live::paste(&body.address, &body.pictures, &typed).await.map_err(Failure::from)? {
+            // Codex ignores the Enter of `hc send` when there are pictures.
+            hc::send_keys(&body.address, &["enter".to_string()]).await?;
+            return Ok(Json(json!({ "ok": true })));
+        }
+        text = [&[text], &body.pictures[..]].concat().join("\n").trim().to_string();
+    }
+    hc::send_text(&body.address, &text).await?;
     Ok(Json(json!({ "ok": true })))
 }
 

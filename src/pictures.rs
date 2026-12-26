@@ -75,6 +75,33 @@ fn read_beside(log: &Path, path: &Path) -> Option<Vec<u8>> {
     Some(data)
 }
 
+/// herdr-core passes on files of at most 8 MB.
+pub const MAX_SENT: usize = 8 << 20;
+
+/// A file of its own with a picture that was sent here, removed when dropped. The agents go by the
+/// extension.
+pub struct Sent(PathBuf);
+
+impl Sent {
+    pub fn new(data: &[u8]) -> std::io::Result<Option<Self>> {
+        let Some(kind) = mime_of(data).and_then(|mime| mime.strip_prefix("image/")) else { return Ok(None) };
+        let kind = if kind == "jpeg" { "jpg" } else { kind };
+        let path = std::env::temp_dir().join(format!("picture-{:016x}.{kind}", rand::random::<u64>()));
+        crate::config::write_private(&path, data)?;
+        Ok(Some(Self(path)))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Sent {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// Goes by the content: only formats that cannot carry scripts.
 pub fn mime_of(data: &[u8]) -> Option<&'static str> {
     match image::guess_format(data).ok()? {

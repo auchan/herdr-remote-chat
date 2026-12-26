@@ -9,7 +9,7 @@ use rust_embed::RustEmbed;
 struct Dist;
 
 /// The terminal's image decoders are WebAssembly.
-const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; \
+const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; \
                    object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 
 pub async fn serve(uri: Uri) -> Response {

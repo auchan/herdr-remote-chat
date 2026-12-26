@@ -22,6 +22,8 @@ const DATA: u8 = 0;
 const CREDIT: u8 = 1;
 const CLOSE: u8 = 2;
 const RESIZE: u8 = 3;
+/// Typing that no person did: it leaves no draft to wait for, and the size alone.
+const AUTOMATIC: u8 = 6;
 /// Channel 0 carries the calls and their answers.
 const CALLS: u32 = 0;
 const MAX_FRAME: usize = 64 << 20;
@@ -105,6 +107,23 @@ impl Core {
         params["terminal"] = address.into();
         let call = json!({"jsonrpc": "2.0", "id": id, "method": "terminal.attach", "params": params});
         self.send(CALLS, DATA, call.to_string().as_bytes()).await
+    }
+
+    /// The result of the call just made.
+    async fn answer(&mut self) -> Result<Value, String> {
+        let next = async {
+            while let Some(frame) = self.frames.recv().await {
+                if frame.channel == CALLS {
+                    let mut answer: Value = serde_json::from_slice(&frame.payload).unwrap_or_default();
+                    return match answer["error"]["message"].as_str() {
+                        Some(message) => Err(message.to_string()),
+                        None => Ok(answer["result"].take()),
+                    };
+                }
+            }
+            Err("lost herdr-core".to_string())
+        };
+        timeout(HELLO, next).await.map_err(|_| "herdr-core does not respond".to_string())?
     }
 
     async fn watch(&mut self, address: &str, history: u32) -> Result<(), String> {
@@ -306,6 +325,52 @@ async fn follow(
             core.send(channel, DATA, &std::mem::take(&mut typed)).await?;
         }
     }
+}
+
+/// Pastes pictures by their paths, then text, and leaves it all unsent. Agents take a path for the
+/// picture only when it is pasted alone. False if this herdr-core can't.
+pub async fn paste(address: &str, pictures: &[String], text: &str) -> Result<bool, String> {
+    /// For the program to take in one paste before what comes next.
+    const PAUSE: Duration = Duration::from_millis(300);
+    /// Reading a large picture takes an agent seconds. What comes before it's done goes ahead of it.
+    const LONGEST: Duration = Duration::from_secs(8);
+
+    let mut core = Core::connect().await?;
+    core.attach(WATCH, json!({"cols": 0, "rows": 0, "observe": true}), address).await?;
+    let seen = core.answer().await?;
+    let terminal = &seen["terminal"];
+    let size = json!({"cols": terminal["cols"], "rows": terminal["rows"], "resumed": true});
+    core.attach(TYPE, size, address).await?;
+    let typing = core.answer().await?;
+    let Some(channel) = typing["channel"].as_u64().filter(|_| typing["automatic_input"] == true) else {
+        return Ok(false);
+    };
+    let screen = async || hc::read_screen(address, 0).await.map(|s| attached(&s)).map_err(|e| e.message);
+    let pasted = |text: &str| format!("\x1b[200~{text}\x1b[201~").into_bytes();
+    for picture in pictures {
+        let before = screen().await?;
+        core.send(channel as u32, AUTOMATIC, &pasted(picture)).await?;
+        let start = tokio::time::Instant::now();
+        while start.elapsed() < LONGEST {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if screen().await? != before {
+                break;
+            }
+        }
+        tokio::time::sleep(PAUSE).await;
+    }
+    if !text.is_empty() {
+        core.send(channel as u32, AUTOMATIC, &pasted(text)).await?;
+        tokio::time::sleep(PAUSE).await;
+    }
+    Ok(true)
+}
+
+/// What an agent's screen says about pictures, which changes once it has taken one in.
+pub fn attached(screen: &str) -> Vec<String> {
+    let pairs = screen.lines().flat_map(|l| l.split_whitespace().zip(l.split_whitespace().skip(1)));
+    // Claude Code and Codex: "[Image #1]"; Antigravity: "1 media attached".
+    pairs.filter(|(a, b)| a.ends_with("[Image") || *b == "media").map(|(a, b)| format!("{a} {b}")).collect()
 }
 
 /// The screen and some history as lines of text with their colors (SGR codes), and nothing else.

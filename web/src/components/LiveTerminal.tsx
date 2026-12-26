@@ -7,7 +7,9 @@ import { Scaling } from "lucide-react";
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { w } from "../lib/i18n";
 import { isTyping, LiveConnection, sequenceOf } from "../lib/live";
+import { pastedPictures, upload } from "../lib/upload";
 import { type Look, themeOf, touch, useLook } from "../lib/look";
+import { Spinner } from "./ui";
 
 // The terminal as in Herdr: drawn here from the program's own output, colours, images and all.
 
@@ -61,6 +63,7 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
   const live = useRef<{ term: Emulator; link: LiveConnection | null; layOut: () => void } | null>(null);
   const [state, setState] = useState<"connecting" | "open" | "ended" | "failed">("connecting");
   const [foreign, setForeign] = useState(false);
+  const [sending, setSending] = useState<{ error?: string } | null>(null);
   const fail = useRef(onFail);
   fail.current = onFail;
   const latest = useRef(look);
@@ -105,6 +108,28 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
       }
       return true;
     });
+    // A program elsewhere can't read this device's clipboard: the picture goes there, and its path is pasted.
+    const paste = async (e: ClipboardEvent) => {
+      const pictures = pastedPictures(e.clipboardData);
+      if (!pictures.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setSending({});
+      try {
+        for (const picture of pictures) {
+          const path = await upload(address, picture);
+          if (live.current?.term !== term) return;
+          term.paste(path);
+        }
+        setSending(null);
+      } catch (error) {
+        setSending({ error: error instanceof Error ? error.message : String(error) });
+        setTimeout(() => live.current?.term === term && setSending(null), 6000);
+      }
+    };
+    // Ahead of the emulator, which only takes text.
+    const place = host.current!;
+    place.addEventListener("paste", paste, true);
     term.onData((data) => isTyping(data) && live.current?.link?.type(data));
 
     /** Tells the service what would fit at the chosen size, and shows what there is as large as it can. */
@@ -132,6 +157,7 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
     watcher.observe(box.current!);
     return () => {
       watcher.disconnect();
+      place.removeEventListener("paste", paste, true);
       live.current = null;
       term.dispose();
     };
@@ -175,6 +201,11 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
         <div ref={host} className="w-max px-[10px] pt-1" />
       </div>
       {state !== "open" && <p role="status" className="pointer-events-none absolute inset-x-0 top-2 text-center text-[0.8125rem] text-faint">{state === "ended" ? w.terminalGone : w.connecting}</p>}
+      {sending && (
+        <p role="status" className={`absolute top-3 right-4 flex max-w-[80%] items-center gap-2 rounded-md border border-line bg-raised px-2.5 py-1 text-[0.75rem] shadow-sm ${sending.error ? "text-bad" : "text-muted"}`}>
+          {sending.error ?? <><Spinner className="text-warn" />{w.sendingPicture}</>}
+        </p>
+      )}
       {state === "open" && foreign && (
         <button
           type="button"

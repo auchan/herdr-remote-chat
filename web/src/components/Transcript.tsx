@@ -49,7 +49,12 @@ const TurnView = memo(function TurnView({ turn, live }: { turn: Turn; live: bool
 function OutgoingView({ address, message }: { address: string; message: Outgoing }) {
   return (
     <article className="flex flex-col items-end gap-1.5">
-      <div className={`${bubble} ${message.state === "sending" ? "opacity-60" : ""}`}>{message.text}</div>
+      {message.pictures.length > 0 && (
+        <div className={`flex max-w-[85%] flex-wrap justify-end gap-2 ${message.state === "sending" ? "opacity-60" : ""}`}>
+          {message.pictures.map(({ path, url }) => <img key={path} src={url} alt="" className="h-28 max-w-full rounded-xl border border-line object-cover" />)}
+        </div>
+      )}
+      {message.text && <div className={`${bubble} ${message.state === "sending" ? "opacity-60" : ""}`}>{message.text}</div>}
       {message.state === "failed" ?
         <div className="flex flex-wrap items-center justify-end gap-x-3 text-sm text-bad">
           <span className="flex items-center gap-1.5"><CircleAlert size="0.875rem" />{w.notSent(message.error ?? "")}</span>
@@ -58,7 +63,7 @@ function OutgoingView({ address, message }: { address: string; message: Outgoing
             className="min-h-9 font-medium underline underline-offset-2"
             onClick={() => {
               dismiss(address, message.key);
-              void sendText(address, message.text);
+              void sendText(address, message.text, message.pictures);
             }}
           >
             {w.retry}

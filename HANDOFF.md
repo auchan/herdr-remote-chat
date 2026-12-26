@@ -39,6 +39,7 @@ Herdr 装别人的插件时只复制 `mods/<名字>/`，不会运行安装脚本
 ## 聊天里的图片
 
 - 消息里只带图片编号（日志、记录位置、第几张），网页需要时再从 `GET /api/image` 取，`small=true` 是缩略图（`src/pictures.rs`）。网页会长期缓存，所以编号里要有日志的标识，换了会话也不会显示错图。
+- 发送图片：`POST /api/pictures` 收下图片，用 `hc put`（最大 8 MB）放到终端所在的机器，返回那里的路径；完整终端直接粘贴这个路径，聊天输入框在发送时交给 `live::paste`。每张图的路径必须单独粘贴，Agent 才会当成图片；Claude Code 处理大图要几秒，所以等界面上出现这张图再继续；最后用 `hc keys enter`，因为有图片时 Codex 不理会 `hc send` 的回车。
 - Claude Code 和 Codex 的图片就在日志里；Antigravity 的在会话文件夹里，只读这个文件夹之内的文件。返回前按内容判断格式，只放行 PNG、JPEG、GIF、WebP。
 - 每种日志里，`pictures()` 列出的顺序必须和解析消息时的计数一致。
 - Claude Code 工作途中用户发的消息记在 `attachment` / `queued_command` 里，不是普通的 `user` 记录。

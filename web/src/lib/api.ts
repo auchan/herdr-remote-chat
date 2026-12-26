@@ -13,14 +13,15 @@ export class ApiError extends Error {
 
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let response: Response;
+  const raw = body instanceof Blob;
   try {
     response = await fetch(path, {
       method,
       signal,
       // Access answers expired sessions with a redirect to its login page on another origin.
       redirect: "manual",
-      headers: body === undefined ? undefined : { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined ? undefined : { "content-type": raw ? body.type : "application/json" },
+      body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     });
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -50,7 +51,8 @@ export const api = {
   sessions: (address: string) =>
     get<{ sessions: SessionSummary[]; current: string | null }>("/api/sessions", { address }),
   bind: (address: string, filePath: string | null) => post("/api/bind", { address, filePath }),
-  send: (address: string, text: string) => post("/api/send", { address, text }),
+  send: (address: string, text: string, pictures: string[] = []) => post("/api/send", { address, text, pictures }),
+  putPicture: (address: string, picture: Blob) => post<{ path: string }>(`/api/pictures?${new URLSearchParams({ address })}`, picture),
   keys: (address: string, keys: string[], expect: string[] = []) => post("/api/keys", { address, keys, expect }),
   interrupt: (address: string) => post("/api/interrupt", { address }),
   agents: (machine: string | null) => get<{ installed: Provider[] }>("/api/agents", machine ? { machine } : {}),

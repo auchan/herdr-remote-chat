@@ -7,7 +7,8 @@ use herdr_remote_chat::auth::Pairing;
 use herdr_remote_chat::config::{Config, valid_public_url};
 use herdr_remote_chat::hc::{Applied, Snapshot, apply_event, is_valid_address, terminals_of};
 use herdr_remote_chat::launch::{agent_argv, command_of, found_in};
-use herdr_remote_chat::live::{Sizing, styled_lines};
+use herdr_remote_chat::live::{Sizing, attached, styled_lines};
+use herdr_remote_chat::pictures::Sent;
 use herdr_remote_chat::server::{router, same_origin, shows_all};
 use herdr_remote_chat::spaces::{Documents, Node, branch_of, spaces_of};
 use herdr_remote_chat::sync::{Position, View, wait_for_update};
@@ -66,9 +67,48 @@ fn events_update_terminals() {
     let first = &terminals_of(&records)[0];
     assert_eq!((first.address.as_str(), first.status_kind.as_deref()), ("t1", Some("permission")));
 
+    // The end of a turn is not the end of its terminal.
+    apply_event(&mut records, &event("turn", "t1", json!({"state":"done","turn":1})));
+    assert!(terminals_of(&records).iter().any(|t| t.address == "t1"));
+
     assert_eq!(apply_event(&mut records, &json!({"method":"heartbeat"})), Applied::Nothing);
     assert_eq!(apply_event(&mut records, &event("created", "t9", json!({}))), Applied::NeedsSnapshot);
     assert_eq!(apply_event(&mut records, &event("status", "t9", json!({}))), Applied::NeedsSnapshot);
+}
+
+#[test]
+fn agents_show_when_they_have_a_picture() {
+    let one = "\u{276f} [Image #1]\n Opus | 5h 1% (4h38m)";
+    assert_eq!(attached(one), attached("\u{276f} [Image #1]\n Opus | 5h 2% (4h37m)"));
+    assert_ne!(attached(one), attached("\u{276f} [Image #1] [Image #2]"));
+    assert_ne!(attached("> 1 media attached (file)"), attached("> 2 media attached (file)"));
+    assert!(attached("no pictures here").is_empty());
+}
+
+#[tokio::test]
+async fn only_pictures_are_taken_in() {
+    let (_dir, app) = app();
+    let upload = |mime: &str, data: &'static [u8]| {
+        Request::post("/api/pictures?address=t1")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, mime)
+            .body(Body::from(data))
+            .unwrap()
+    };
+    // A form or text needs no permission to come from another page.
+    let (status, _, body) = call(&app, upload("text/plain", b"\x89PNG\r\n\x1a\n")).await;
+    assert_eq!((status, body["code"].as_str()), (StatusCode::BAD_REQUEST, Some("bad_picture")));
+    let (status, ..) = call(&app, upload("image/png", b"\x89PNG\r\n\x1a\n")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let anonymous = Request::post("/api/pictures?address=t1").header(header::CONTENT_TYPE, "image/png");
+    assert_eq!(call(&app, anonymous.body(Body::empty()).unwrap()).await.0, StatusCode::UNAUTHORIZED);
+
+    assert!(Sent::new(b"<svg onload=alert(1)>").unwrap().is_none());
+    let sent = Sent::new(b"\xff\xd8\xff\xe0 jpeg").unwrap().unwrap();
+    let path = sent.path().to_path_buf();
+    assert!(path.extension().is_some_and(|e| e == "jpg") && path.is_file());
+    drop(sent);
+    assert!(!path.exists());
 }
 
 #[test]

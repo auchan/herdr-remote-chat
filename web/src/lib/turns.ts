@@ -86,3 +86,13 @@ export function summarize(steps: Step[], words = w): string {
   });
   return parts.length ? words.summaryOf(parts) : words.thinking;
 }
+
+/** Whether a message in the log is the one that was sent from here. Agents may reflow the text. */
+export function sameMessage(logged: Pick<Message, "text" | "images">, sent: { text: string; pictures: unknown[] }): boolean {
+  const plain = (text: string) => text.replace(/\s+/g, "");
+  const text = logged.text ?? "";
+  if (!sent.pictures.length) return plain(text) === plain(sent.text);
+  // They write "[Image #1]" where a picture was pasted.
+  const bare = text.replace(/\[Image #\d+\]/g, "");
+  return plain(bare) === plain(sent.text) && (sent.text !== "" || bare !== text || !!logged.images?.length);
+}
