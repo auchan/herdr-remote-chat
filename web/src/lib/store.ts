@@ -25,6 +25,8 @@ export interface Chat {
   more: boolean;
   messages: Message[];
   screen: { hash: string; text: string; terminal: boolean } | null;
+  /** There was a conversation to show at some point. */
+  hadChat: boolean;
   outgoing: Outgoing[];
 }
 
@@ -50,7 +52,7 @@ interface State {
   opening: string | null;
 }
 
-const EMPTY_CHAT: Chat = { epoch: "", rev: 0, match: null, more: false, messages: [], screen: null, outgoing: [] };
+const EMPTY_CHAT: Chat = { epoch: "", rev: 0, match: null, more: false, messages: [], screen: null, hadChat: false, outgoing: [] };
 
 const wideScreen = matchMedia("(min-width: 768px)");
 
@@ -111,6 +113,12 @@ function applyUpdate(update: SyncUpdate) {
     set({ access: update.access });
   }
   for (const chat of update.chats ?? []) {
+    const { epoch, hadChat } = state.chats[chat.address] ?? EMPTY_CHAT;
+    // A new agent has no log until its first message, so its terminal is what one is looking at
+    // and typing into. It stays; the chat is a click away.
+    if (chat.match && epoch && !hadChat && !state.asTerminal.includes(chat.address)) {
+      set({ asTerminal: [...state.asTerminal, chat.address] });
+    }
     updateChat(chat.address, (old) => {
       const messages = mergeMessages(old.messages, chat);
       const arrived = (o: Outgoing) =>
@@ -119,6 +127,7 @@ function applyUpdate(update: SyncUpdate) {
         epoch: chat.epoch,
         rev: chat.rev,
         match: chat.match,
+        hadChat: old.hadChat || chat.match !== null,
         more: chat.reset ? chat.more : old.more,
         messages,
         outgoing: old.outgoing.filter((o) => !arrived(o)),
