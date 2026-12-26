@@ -331,6 +331,13 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
     if text.encode_utf16().count() > MAX_UNITS || text.contains('\0') {
         return Err(ApiError::bad_request("too_long", "The text is too long"));
     }
+    // A menu left open takes the message for its keys. While a person is asked something, `hc` refuses.
+    if let Some(provider) = terminal.provider.as_deref().and_then(Provider::parse)
+        && !["working", "blocked"].contains(&terminal.status.as_str())
+    {
+        let _hands = app.hand(&body.address).await;
+        Hand { provider, address: &body.address }.leave().await;
+    }
     if !body.pictures.is_empty() {
         if terminal.status == "blocked" {
             return Err(Failure { code: Some(hc::EXIT_BLOCKED), message: String::new() }.into());

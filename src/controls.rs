@@ -355,6 +355,7 @@ impl Hand<'_> {
 
     /// `hc send` waits seconds for a turn to begin, which these commands don't.
     async fn type_until<T>(&self, command: &str, look: impl Fn(&str) -> Option<T>) -> Result<T, Trouble> {
+        self.leave().await;
         let mut sending = std::pin::pin!(hc::send_text(self.address, command));
         tokio::select! {
             sent = &mut sending => sent?,
@@ -363,13 +364,14 @@ impl Hand<'_> {
         self.until(Duration::from_secs(3), look).await
     }
 
-    /// Leaves whichever of our menus is still open.
-    async fn leave(&self) {
-        const TITLES: [&str; 8] = [
+    /// Leaves whichever of these menus is open, ours or a person's: what is typed next would work it.
+    pub async fn leave(&self) {
+        const TITLES: [&str; 9] = [
             "Select model",
             "Effort",
             "Select Model and Effort",
             "Select Reasoning Level for",
+            "Advanced Reasoning",
             "Update Model Permissions",
             "Enable full access?",
             "Switch Model",
