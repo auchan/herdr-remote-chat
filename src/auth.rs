@@ -20,9 +20,13 @@ pub fn load_or_create_token(data_dir: &Path) -> std::io::Result<String> {
     {
         return Ok(existing.trim().to_string());
     }
-    let token: String = rand::rng().random::<[u8; 24]>().iter().map(|b| format!("{b:02x}")).collect();
+    let token = new_secret();
     write_private(&path, format!("{token}\n").as_bytes())?;
     Ok(token)
+}
+
+pub fn new_secret() -> String {
+    rand::rng().random::<[u8; 24]>().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub fn constant_time_eq(a: &str, b: &str) -> bool {

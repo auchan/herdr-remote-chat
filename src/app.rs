@@ -1,5 +1,5 @@
 use crate::access::Access;
-use crate::auth::Pairing;
+use crate::auth::{Pairing, new_secret};
 use crate::config::{Config, write_private};
 use crate::controls::{self, Choice, Settings};
 use crate::hc::{Snapshot, Terminal};
@@ -16,6 +16,8 @@ pub type SharedReader = Arc<Mutex<SessionReader>>;
 
 pub struct App {
     pub token: String,
+    /// The desktop panel's, instead of the token. See [`crate::runtime::Runtime`].
+    pub key: String,
     pub port: u16,
     pub home: PathBuf,
     pub data_dir: PathBuf,
@@ -53,6 +55,7 @@ impl App {
         let bindings = read_json(&data_dir.join("bindings.json"));
         Arc::new(Self {
             token,
+            key: new_secret(),
             port,
             home,
             data_dir: data_dir.to_path_buf(),

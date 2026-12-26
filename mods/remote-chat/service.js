@@ -3,7 +3,7 @@
 // ~/.config/herdr-remote-chat, downloaded from this panel's release.
 
 import { exec, home, readTextFile, setShared, shared, window } from "herdr";
-import { BRIDGE_BIN, BRIDGE_DIR, BASE_URL } from "./config.js";
+import { BRIDGE_BIN, BRIDGE_DIR } from "./config.js";
 import { DOWNLOADS, VERSION } from "./release.js";
 
 const windows = () => window()?.platform === "windows";
@@ -11,16 +11,27 @@ const native = (path) => (windows() ? path.replaceAll("/", "\\") : path);
 const folder = () => BRIDGE_DIR || native(`${home()}/.config/herdr-remote-chat`);
 const binFolder = () => native(`${folder()}/bin`);
 const binary = () => BRIDGE_BIN || native(`${binFolder()}/herdr-remote-chat${windows() ? ".exe" : ""}`);
-const tokenFile = () => `${folder()}/${BRIDGE_BIN ? ".data/" : ""}token.txt`;
+const runtimeFile = () => `${folder()}/${BRIDGE_BIN ? ".data/" : ""}runtime.json`;
 
-let token = "";
+/** Where the service is, and the key to it, which is only good while it runs. The lasting token is
+ *  never sent: after a crash the port may be another program's. */
+async function running() {
+  let found = null;
+  try {
+    found = JSON.parse(await readTextFile(runtimeFile()));
+  } catch { /* not running */ }
+  if (found?.error) throw fail(found.error, found.error);
+  if (!found?.port) throw fail("not_running", "not running");
+  return { url: `http://127.0.0.1:${found.port}`, key: found.key };
+}
+
+export const localUrl = async () => (await running()).url;
 
 export async function api(method, path, body) {
-  if (!token) token = ((await readTextFile(tokenFile())) ?? "").trim();
-  const headers = { Authorization: `Bearer ${token}` };
+  const { url, key } = await running();
+  const headers = { Authorization: `Bearer ${key}` };
   if (body) headers["Content-Type"] = "application/json";
-  const res = await fetch(BASE_URL + path, { method, headers, body: body && JSON.stringify(body) });
-  if (res.status === 401) token = "";
+  const res = await fetch(url + path, { method, headers, body: body && JSON.stringify(body) });
   const data = await res.json();
   if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { code: data.code });
   return data;
@@ -123,10 +134,10 @@ export async function installService() {
   await startService();
 }
 
-/** Waits for the port to be free, up to 10 seconds. On Windows the file's lock does this. */
+/** Waits until it is gone, up to 10 seconds. On Windows the file's lock does this. */
 async function stopped() {
   for (let i = 0; i < 40 && !windows(); i++) {
-    if (!(await fetch(`${BASE_URL}/api/health`).catch(() => null))) return;
+    if (!(await running().catch(() => null))) return;
     await exec("sleep", ["0.25"]);
   }
 }

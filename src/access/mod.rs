@@ -8,6 +8,7 @@ pub use cloudflared::{LogLine, read_log_line};
 use crate::config::{AccessMode, Config};
 use serde::Serialize;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::process::Child;
 use tokio::sync::{Mutex, watch};
 
@@ -52,6 +53,8 @@ impl Error {
 
 pub struct Access {
     port: u16,
+    /// It is not the usual one, which another program has.
+    pub moved: AtomicBool,
     status: watch::Sender<Status>,
     running: Mutex<Option<Running>>,
 }
@@ -66,7 +69,7 @@ impl Access {
     /// `rev` seeds the status revision, so that it keeps increasing across restarts.
     pub fn new(port: u16, rev: u64) -> Self {
         let status = Status { rev, ..Status::default() };
-        Self { port, status: watch::Sender::new(status), running: Mutex::new(None) }
+        Self { port, moved: AtomicBool::new(false), status: watch::Sender::new(status), running: Mutex::new(None) }
     }
 
     pub fn status(&self) -> Status {
@@ -97,6 +100,10 @@ impl Access {
                 let named = mode == AccessMode::Named;
                 if named && config.tunnel_token.is_empty() {
                     return self.fail(mode, Error::new("no_tunnel_token", "The tunnel token is missing"));
+                }
+                if named && self.moved.load(Ordering::Relaxed) {
+                    let message = "The tunnel leads to port 8787, which another program uses. Close that program, then restart this one.";
+                    return self.fail(mode, Error::new("port_taken", message));
                 }
                 let url = (named && !config.tunnel_url.is_empty()).then(|| config.tunnel_url.clone());
                 let token = named.then_some(config.tunnel_token.as_str());

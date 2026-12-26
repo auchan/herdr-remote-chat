@@ -76,12 +76,12 @@ scripts/install-mod.sh --build                                                  
 
 | 变量 | 说明 |
 |---|---|
-| `HOST`、`PORT` | 默认 `127.0.0.1`、`8787` |
+| `HOST`、`PORT` | 默认 `127.0.0.1`、`8787`。8787 被其他程序占用时会改用空闲端口；自己设置了 `PORT`，或使用 Cloudflare 自有域名（路由里写明了端口）时除外 |
 | `HERDR_REMOTE_DATA_DIR` | 数据目录。默认是源码目录下的 `.data`，否则为 `~/.config/herdr-remote-chat` |
 | `BRIDGE_TOKEN` | 指定登录 token，否则自动生成 |
 | `CF_TUNNEL_TOKEN`、`CF_TUNNEL_URL`、`AUTO_TUNNEL=1` | 覆盖设置里保存的隧道配置 |
 
-数据目录里的 `token.txt` 和 `config.json` 含有密钥，不要提交或分享。
+数据目录里的 `token.txt`、`config.json` 和 `runtime.json` 含有密钥，不要提交或分享。
 
 ## 发布
 

@@ -106,7 +106,7 @@ pub fn router(app: Arc<App>) -> Router {
 }
 
 async fn require_auth(State(app): Shared, request: Request, next: Next) -> Response {
-    if auth::is_authorized(request.headers(), &app.token) {
+    if [&app.token, &app.key].iter().any(|secret| auth::is_authorized(request.headers(), secret)) {
         next.run(request).await
     } else {
         ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", "Sign in first").into_response()
@@ -366,6 +366,7 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
             // Other programs have no words for pictures that we know.
             Pasted::Taken | Pasted::Unconfirmed => {
                 hc::send_keys(&body.address, &["enter".to_string()]).await?;
+                drop(typing);
                 if swallows {
                     tokio::time::sleep(PAUSE).await;
                     let _ = hc::send_text(&body.address, " ").await;

@@ -1,9 +1,12 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { fileURLToPath } from "node:url";
+import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // The desktop panel's modules come with Herdr.
+  test: { alias: { herdr: fileURLToPath(new URL("./src/lib/herdr.mock.ts", import.meta.url)) } },
   server: {
     // Same host as the bridge, so that its login cookie works here too.
     host: "127.0.0.1",

@@ -6,10 +6,9 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Scrollbar } from "gpui-base";
 import { theme, settings, props, closeOverlay, checking, window } from "herdr";
 import { Badge, openBadge } from "./badge.js";
-import { BASE_URL } from "./config.js";
 import { strings } from "./i18n.js";
 import { REPO, VERSION } from "./release.js";
-import { api, autostart, installed, installService, outdated, setAutostart, startService } from "./service.js";
+import { api, autostart, installed, installService, localUrl, outdated, setAutostart, startService } from "./service.js";
 import { button, caption, choice, group, input, qr, qrLines, row, toggle } from "./ui.js";
 
 const SECTIONS = [
@@ -98,18 +97,20 @@ export default class RemoteChat extends View {
 
   /** Reads the bridge's state; true if anything shown changed. */
   async refresh() {
-    const seen = () => JSON.stringify([this.online, this.installed, this.version, this.clients, this.access, this.pairing?.code, Boolean(this.draft)]);
+    const seen = () => JSON.stringify([this.online, this.installed, this.version, this.clients, this.access, this.pairing?.code, this.trouble, Boolean(this.draft)]);
     const before = seen();
     try {
       const status = await api("GET", "/api/status");
       this.online = true;
+      this.trouble = null;
       this.installed = null;
       this.version = status.version;
       this.clients = status.clients;
       this.access = status.access;
       if (this.pairing && this.pairing.url !== this.access.url) this.pairing = null;
       if (!this.draft) this.edit(await api("GET", "/api/access"));
-    } catch {
+    } catch (e) {
+      this.trouble = e?.code === "port_taken" ? e.code : null;
       this.installed ??= await installed();
       this.online = false;
       this.access = this.pairing = this.saved = this.draft = null;
@@ -177,7 +178,7 @@ export default class RemoteChat extends View {
   openInBrowser(cx) {
     this.run("open", cx, async (cx) => {
       const { code } = await api("POST", "/api/pair");
-      cx.open_url(`${BASE_URL}/#pair=${code}`);
+      cx.open_url(`${await localUrl()}/#pair=${code}`);
       this.dismiss();
     });
   }
@@ -244,7 +245,7 @@ export default class RemoteChat extends View {
     if (this.busy === "install") return row(t, w.service, w.installing, button(t, "rc-install", w.install, () => {}, { busy: true }));
     if (this.online === null) return row(t, w.service, w.checking);
     if (this.online) return row(t, w.service, w.running(this.clients), button(t, "rc-stop", w.stop, (_e, cx) => this.stopBridge(cx), { busy }));
-    if (this.installed) return row(t, w.service, w.notRunning, button(t, "rc-start", w.start, (_e, cx) => this.startBridge(cx), { primary: true, busy }));
+    if (this.installed) return row(t, w.service, w.errors[this.trouble] ?? w.notRunning, button(t, "rc-start", w.start, (_e, cx) => this.startBridge(cx), { primary: true, busy }));
     return row(t, w.service, w.notInstalled(REPO), button(t, "rc-install", w.install, (_e, cx) => this.install(cx), { primary: true }));
   }
 

@@ -76,12 +76,12 @@ The first visit goes through Cloudflare's sign-in, which can lose the pairing co
 
 | Variable | Meaning |
 |---|---|
-| `HOST`, `PORT` | `127.0.0.1` and `8787` by default |
+| `HOST`, `PORT` | `127.0.0.1` and `8787` by default. If another program has 8787, a free port is used, except with a `PORT` you set or your own Cloudflare domain, whose route names the port |
 | `HERDR_REMOTE_DATA_DIR` | The data folder. By default `.data` in the source folder, otherwise `~/.config/herdr-remote-chat` |
 | `BRIDGE_TOKEN` | Sets the login token instead of generating one |
 | `CF_TUNNEL_TOKEN`, `CF_TUNNEL_URL`, `AUTO_TUNNEL=1` | Override the saved tunnel settings |
 
-`token.txt` and `config.json` in the data folder hold secrets. Don't commit or share them.
+`token.txt`, `config.json` and `runtime.json` in the data folder hold secrets. Don't commit or share them.
 
 ## Releasing
 

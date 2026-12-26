@@ -1,8 +1,10 @@
 use herdr_remote_chat::app::App;
 use herdr_remote_chat::auth::load_or_create_token;
 use herdr_remote_chat::config::{AccessMode, Config};
+use herdr_remote_chat::runtime::{self, DEFAULT_PORT, Hold, Runtime};
 use herdr_remote_chat::{hc, server};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
 fn data_dir(home: &std::path::Path) -> PathBuf {
     if let Some(custom) = std::env::var_os("HERDR_REMOTE_DATA_DIR").filter(|v| !v.is_empty()) {
@@ -35,20 +37,40 @@ async fn main() {
 async fn run() -> Result<(), String> {
     let home = dirs::home_dir().ok_or("no home directory")?;
     let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
-    let port: u16 = match std::env::var("PORT") {
-        Ok(port) => port.parse().map_err(|_| format!("invalid PORT: {port}"))?,
-        Err(_) => 8787,
+    let chosen: Option<u16> = match std::env::var("PORT") {
+        Ok(port) => Some(port.parse().map_err(|_| format!("invalid PORT: {port}"))?),
+        Err(_) => None,
     };
     let data_dir = data_dir(&home);
     std::fs::create_dir_all(&data_dir).map_err(|e| format!("cannot create {}: {e}", data_dir.display()))?;
+    let Some(hold) = Hold::take(&data_dir).await.map_err(|e| format!("cannot use {}: {e}", data_dir.display()))? else {
+        let port = runtime::read(&data_dir).map_or(DEFAULT_PORT, |r| r.port);
+        println!("[herdr-remote-chat] already running at http://{host}:{port}");
+        return Ok(());
+    };
     let token = load_or_create_token(&data_dir).map_err(|e| format!("cannot store the token: {e}"))?;
     let config = Config::load(&data_dir);
 
-    let listener = tokio::net::TcpListener::bind((host.as_str(), port))
-        .await
-        .map_err(|e| format!("cannot listen on {host}:{port}: {e}"))?;
+    // The tunnel's route names a port, which is set at Cloudflare.
+    let fixed = chosen.is_some() || config.access_mode == AccessMode::Named;
+    let wanted = chosen.unwrap_or(DEFAULT_PORT);
+    let listener = match runtime::listen(&host, wanted, fixed).await {
+        Ok(listener) => listener,
+        Err(e) if runtime::is_taken(&e) => {
+            let _ = hold.write(&Runtime { error: Some("port_taken".into()), ..Runtime::default() });
+            return Err(format!(
+                "port {wanted} is used by another program. Close that program, or choose a port with PORT; \
+                 a Cloudflare route must then name the same one ({e})"
+            ));
+        }
+        Err(e) => return Err(format!("cannot listen on {host}:{wanted}: {e}")),
+    };
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
 
     let app = App::new(token, port, home, &data_dir, config.clone());
+    app.access.moved.store(port != wanted, Ordering::Relaxed);
+    let runtime = Runtime { port, pid: std::process::id(), key: app.key.clone(), error: None };
+    hold.write(&runtime).map_err(|e| format!("cannot write to {}: {e}", data_dir.display()))?;
     tokio::spawn(hc::watch_terminals(app.terminals.clone(), app.home.clone()));
     if config.auto_start && config.access_mode != AccessMode::Off {
         let app = app.clone();
@@ -61,6 +83,8 @@ async fn run() -> Result<(), String> {
         data_dir.join("token.txt").display()
     );
 
+    let hold = std::sync::Arc::new(hold);
+    let ours = hold.clone(); // until the connection to the phones is closed too
     let mut stop = app.shutdown.subscribe();
     let signal_app = app.clone();
     tokio::spawn(async move {
@@ -71,9 +95,11 @@ async fn run() -> Result<(), String> {
     axum::serve(listener, server::router(app.clone()))
         .with_graceful_shutdown(async move {
             let _ = stop.wait_for(|stopping| *stopping).await;
+            hold.clear();
         })
         .await
         .map_err(|e| e.to_string())?;
     app.access.stop().await;
+    drop(ours);
     Ok(())
 }
