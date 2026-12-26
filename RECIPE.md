@@ -42,7 +42,7 @@ Errors are one `blocked` line under the card, or in the save bar.
 - `main.js`: the panel, and the button when opened with the prop `badge`. `badge.js`: the button, a `window` overlay with `frame: "none"`, `keep: true` and the key `remote-chat-badge`. `service.js`: finding, installing, starting and calling the service. `ui.js`: rows, buttons, switches, the QR code. `i18n.js`: the words in English and Chinese, English for now. `release.js`: the GitHub repository and version to download. `config.js`: empty values, which `scripts/install-mod` fills in for people who build from source. `qr.js`: the QR encoder of uqr 0.1.3 (MIT).
 - From `herdr`: `exec`, `home`, `readTextFile`, `shared`/`setShared` (`remote-chat.autostart`; reads `workspace.panels`), `openOverlay`/`closeOverlay`, `props`, `run("mod.open")`, `settings`, `theme`, `window`, `checking`. From gpui-base: `InputState`, `Input`, `Scrollbar`.
 - Programs it runs: `herdr-remote-chat`; on Windows `powershell.exe`; elsewhere `sh`, `curl` or `wget`, `sha256sum` or `shasum`, `awk`, `mv`, `sleep`, `nohup`. The service itself runs `hc`, and `cloudflared` or `tailscale` if that connection is chosen; those two are the person's to install.
-- Files: `~/.config/herdr-remote-chat/` holds the program (`bin/`), `token.txt`, `config.json` and, while it runs, `runtime.json`: its port, and a key that is only good for that run. The last three are secrets; the panel reads only `runtime.json`.
+- Files: `~/.config/herdr-remote-chat/` holds the program (`bin/`), `token.txt`, `config.json` and, while it runs, `runtime.json`: its address, and a key that is only good for that run. The last three are secrets; the panel reads only `runtime.json`.
 - Art: `smartphone.svg` and `globe.svg` here; `server.svg` and `spinner.svg` from the shipped `workspace-chrome`.
 - The service is a Rust program with its web page built in; its source is in this repository (`src/`, `web/`). Its endpoints used here: `GET /api/status`, `GET` and `PUT /api/access`, `POST /api/access/start` and `/stop`, `/api/pair`, `/api/shutdown`, each with the key from `runtime.json` as a bearer token.
 
@@ -55,7 +55,7 @@ Errors are one `blocked` line under the card, or in the save bar.
 - Herdr reads mods without `setTimeout`; use `cx.timer`.
 - Windows locks a running program's file, so Update keeps trying to replace it for up to 15 seconds after stopping it.
 - Downloads exist for Windows x64 (also used on ARM), macOS and Linux, each x64 and ARM. The programs aren't code-signed, so a virus scanner may object. The macOS and Linux versions have not been used on a real desktop yet.
-- Read the port from `runtime.json` each time; it can change when the service restarts. With a Cloudflare domain it stays 8787, and the service won't start while another program has it.
+- Read the address from `runtime.json` each time; it can change when the service restarts. With a Cloudflare domain it stays 8787, and the service won't start while another program has it.
 - With a Cloudflare domain, put a Cloudflare Access policy in front of it before adding the route. The README has the steps.
 
 ## Done when

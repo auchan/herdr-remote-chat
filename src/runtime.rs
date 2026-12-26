@@ -4,6 +4,7 @@ use crate::config::write_private;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, TryLockError};
 use std::io::{self, ErrorKind};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -13,7 +14,8 @@ pub const DEFAULT_PORT: u16 = 8787;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Runtime {
-    pub port: u16,
+    /// Empty while it isn't running.
+    pub url: String,
     pub pid: u32,
     /// Lets the panel in, for as long as this bridge runs. Should it end without a word and another
     /// program get its port, that one learns nothing that is still good for anything.
@@ -48,7 +50,7 @@ impl Hold {
                     hold.clear(); // of one that crashed
                     return Ok(Some(hold));
                 }
-                Err(TryLockError::WouldBlock) if read(data_dir).is_some_and(|r| r.port != 0) => return Ok(None),
+                Err(TryLockError::WouldBlock) if read(data_dir).is_some_and(|r| !r.url.is_empty()) => return Ok(None),
                 Err(TryLockError::WouldBlock) => tokio::time::sleep(Duration::from_millis(250)).await,
                 Err(TryLockError::Error(e)) => return Err(e),
             }
@@ -64,6 +66,14 @@ impl Hold {
     pub fn clear(&self) {
         let _ = fs::remove_file(path(&self.data_dir));
     }
+}
+
+/// How to reach what listens at `address` from this computer.
+pub fn url_of(mut address: SocketAddr) -> String {
+    if address.ip().is_unspecified() {
+        address.set_ip(if address.is_ipv4() { Ipv4Addr::LOCALHOST.into() } else { Ipv6Addr::LOCALHOST.into() });
+    }
+    format!("http://{address}")
 }
 
 /// Listens on `port` or, unless it has to be that one, on any that is free.

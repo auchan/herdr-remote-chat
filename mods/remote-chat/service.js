@@ -21,8 +21,8 @@ async function running() {
     found = JSON.parse(await readTextFile(runtimeFile()));
   } catch { /* not running */ }
   if (found?.error) throw fail(found.error, found.error);
-  if (!found?.port) throw fail("not_running", "not running");
-  return { url: `http://127.0.0.1:${found.port}`, key: found.key };
+  if (!found?.url) throw fail("not_running", "not running");
+  return found;
 }
 
 export const localUrl = async () => (await running()).url;

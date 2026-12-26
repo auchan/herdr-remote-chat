@@ -44,8 +44,8 @@ async fn run() -> Result<(), String> {
     let data_dir = data_dir(&home);
     std::fs::create_dir_all(&data_dir).map_err(|e| format!("cannot create {}: {e}", data_dir.display()))?;
     let Some(hold) = Hold::take(&data_dir).await.map_err(|e| format!("cannot use {}: {e}", data_dir.display()))? else {
-        let port = runtime::read(&data_dir).map_or(DEFAULT_PORT, |r| r.port);
-        println!("[herdr-remote-chat] already running at http://{host}:{port}");
+        let url = runtime::read(&data_dir).map(|r| r.url).unwrap_or_default();
+        println!("[herdr-remote-chat] already running {url}");
         return Ok(());
     };
     let token = load_or_create_token(&data_dir).map_err(|e| format!("cannot store the token: {e}"))?;
@@ -65,11 +65,12 @@ async fn run() -> Result<(), String> {
         }
         Err(e) => return Err(format!("cannot listen on {host}:{wanted}: {e}")),
     };
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
+    let (port, url) = (address.port(), runtime::url_of(address));
 
     let app = App::new(token, port, home, &data_dir, config.clone());
     app.access.moved.store(port != wanted, Ordering::Relaxed);
-    let runtime = Runtime { port, pid: std::process::id(), key: app.key.clone(), error: None };
+    let runtime = Runtime { url: url.clone(), pid: std::process::id(), key: app.key.clone(), error: None };
     hold.write(&runtime).map_err(|e| format!("cannot write to {}: {e}", data_dir.display()))?;
     tokio::spawn(hc::watch_terminals(app.terminals.clone(), app.home.clone()));
     if config.auto_start && config.access_mode != AccessMode::Off {
@@ -77,7 +78,7 @@ async fn run() -> Result<(), String> {
         tokio::spawn(async move { app.access.start(&config).await });
     }
 
-    println!("[herdr-remote-chat] http://{host}:{port}/#pair={}", app.pairing.issue());
+    println!("[herdr-remote-chat] {url}/#pair={}", app.pairing.issue());
     println!(
         "[herdr-remote-chat] the link works once, for 5 minutes; the token is in {}",
         data_dir.join("token.txt").display()
