@@ -17,7 +17,7 @@ export function Approval({ terminal, screen: styled, onOpenTerminal }: { termina
     setError(null);
   }, [screen]);
 
-  const press = async (keys: string[], expect: string[] = []) => {
+  const press = async (keys: string[], expect: string[]) => {
     setBusy(true);
     setError(null);
     try {
@@ -59,10 +59,13 @@ export function Approval({ terminal, screen: styled, onOpenTerminal }: { termina
               </Button>
             ))}
           </div>
-        : screen !== null && <KeyRow disabled={busy} onPress={(key) => void press([key])} />}
-        <button type="button" className="mt-2 min-h-9 text-sm text-muted hover:text-fg" onClick={onOpenTerminal}>
-          {w.useTerminal}
-        </button>
+        : screen !== null && <p className="mt-3 text-sm text-muted">{w.notWhole}</p>}
+        {prompt || screen === null ?
+          <button type="button" className="mt-2 min-h-9 text-sm text-muted hover:text-fg" onClick={onOpenTerminal}>
+            {w.useTerminal}
+          </button>
+          // Keys pressed here would answer what isn't seen here.
+        : <Button variant="primary" className="mt-3 w-full" onClick={onOpenTerminal}>{w.useTerminal}</Button>}
       </div>
     </section>
   );

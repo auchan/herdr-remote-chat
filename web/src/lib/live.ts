@@ -4,6 +4,8 @@ export interface LiveEvents {
   /** The program's output. Call `drawn` once it is on screen, which lets more come. */
   onOutput: (bytes: Uint8Array, first: boolean, drawn: () => void) => void;
   onSize: (cols: number, rows: number) => void;
+  /** What was typed waited too long for something else to be entered, and was thrown away. */
+  onLost: () => void;
   onState: (state: "connecting" | "open" | "ended" | "failed") => void;
 }
 
@@ -50,7 +52,8 @@ export class LiveConnection {
     };
     socket.onmessage = ({ data }) => {
       if (typeof data === "string") {
-        const { closed } = JSON.parse(data) as { closed?: string; error?: string };
+        const { closed, lost } = JSON.parse(data) as { closed?: string; error?: string; lost?: boolean };
+        if (lost) this.events.onLost();
         if (closed !== undefined) {
           this.stopped = true;
           this.events.onState("ended");

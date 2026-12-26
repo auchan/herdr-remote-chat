@@ -18,7 +18,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
 use tokio::sync::{mpsc, watch};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 const DATA: u8 = 0;
 const CREDIT: u8 = 1;
@@ -159,6 +159,57 @@ enum Say {
     Fit,
 }
 
+/// What was typed while something else was being entered. Keys that come late would answer what the
+/// person hasn't seen, so after a while they are thrown away, and with them all until it is over:
+/// the rest alone would mean something else.
+#[derive(Debug, Default)]
+pub struct Typed {
+    bytes: Vec<u8>,
+    since: Option<Instant>,
+    lost: bool,
+}
+
+impl Typed {
+    pub const LONGEST: Duration = Duration::from_secs(3);
+    /// More than any sensible paste.
+    pub const MOST: usize = 4 << 20;
+
+    /// True if that was too much, and all of it is lost.
+    pub fn add(&mut self, bytes: &[u8], now: Instant) -> bool {
+        self.since.get_or_insert(now);
+        if self.lost {
+            return false;
+        }
+        if self.bytes.len() + bytes.len() > Self::MOST {
+            return self.lose();
+        }
+        self.bytes.extend(bytes);
+        false
+    }
+
+    pub fn waits(&self) -> bool {
+        self.since.is_some()
+    }
+
+    /// When it will have waited too long.
+    pub fn until(&self) -> Option<Instant> {
+        self.since.filter(|_| !self.lost).map(|at| at + Self::LONGEST)
+    }
+
+    pub fn lose(&mut self) -> bool {
+        self.bytes = Vec::new();
+        self.lost = true;
+        true
+    }
+
+    /// Its turn has come: what is left to type. None if it is late even so, the time having run out just now.
+    pub fn take(&mut self, now: Instant) -> Option<Vec<u8>> {
+        let late = self.until().is_some_and(|until| now >= until);
+        let typed = std::mem::take(self);
+        (!late).then_some(typed.bytes)
+    }
+}
+
 /// The size to tell herdr-core for our typing stream.
 #[derive(Debug, Default)]
 pub struct Sizing {
@@ -240,7 +291,7 @@ async fn follow(
     let (mut watching, mut typing) = (None, None);
     let mut sizing = Sizing::default();
     let mut asked_to_type = false;
-    let mut typed: Vec<u8> = Vec::new();
+    let mut typed = Typed::default();
     let mut ping = tokio::time::interval(PING);
     let tell = |kind: u8, payload: &[u8]| {
         let mut message = Vec::with_capacity(payload.len() + 1);
@@ -249,7 +300,12 @@ async fn follow(
         out.send(Message::Binary(Bytes::from(message))).map_err(|_| "the page went away".to_string())
     };
 
+    let tell_lost = || {
+        let _ = out.send(Message::Text(json!({ "lost": true }).to_string().into()));
+    };
+
     loop {
+        let until = typed.until();
         tokio::select! {
             frame = core.frames.recv() => {
                 let Some(Frame { channel, kind, payload }) = frame else { return Err("lost herdr-core".into()) };
@@ -294,7 +350,9 @@ async fn follow(
                 }
             }
             said = page.next() => match said {
-                Some(Ok(Message::Binary(bytes))) => typed.extend(bytes),
+                Some(Ok(Message::Binary(bytes))) => if typed.add(&bytes, Instant::now()) {
+                    tell_lost();
+                },
                 Some(Ok(Message::Text(text))) => match serde_json::from_str(&text) {
                     Ok(Say::Ack(count)) => if let Some(channel) = watching {
                         core.send(channel, CREDIT, &count.to_le_bytes()).await?;
@@ -327,12 +385,23 @@ async fn follow(
                 Some(Ok(_)) => {}
             },
             // Output goes on while a message from elsewhere is being put together.
-            _turn = app.hold_typing(address), if !typed.is_empty() && typing.is_some() => {
+            _turn = app.hold_typing(address), if typed.waits() && typing.is_some() => {
                 let channel = typing.expect("checked");
+                let Some(bytes) = typed.take(Instant::now()) else {
+                    tell_lost();
+                    continue;
+                };
+                if bytes.is_empty() {
+                    continue;
+                }
                 if let Some(size) = sizing.before_typing() {
                     core.send(channel, RESIZE, &size_bytes(size)).await?;
                 }
-                core.send(channel, DATA, &std::mem::take(&mut typed)).await?;
+                core.send(channel, DATA, &bytes).await?;
+            }
+            _ = tokio::time::sleep_until(until.unwrap_or_else(Instant::now)), if until.is_some() => {
+                typed.lose();
+                tell_lost();
             }
             _ = ping.tick() => {
                 let _ = out.send(Message::Ping(Bytes::new()));
@@ -374,7 +443,7 @@ pub async fn paste(address: &str, pictures: &[String], text: &str) -> Result<Pas
     for picture in pictures {
         let before = screen().await?;
         core.send(channel as u32, AUTOMATIC, &pasted(picture)).await?;
-        let start = tokio::time::Instant::now();
+        let start = Instant::now();
         loop {
             tokio::time::sleep(Duration::from_millis(100)).await;
             if screen().await? != before {

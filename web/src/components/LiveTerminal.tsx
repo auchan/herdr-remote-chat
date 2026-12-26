@@ -63,6 +63,7 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
   const live = useRef<{ term: Emulator; link: LiveConnection | null; layOut: () => void } | null>(null);
   const [state, setState] = useState<"connecting" | "open" | "ended" | "failed">("connecting");
   const [foreign, setForeign] = useState(false);
+  const [lost, setLost] = useState(0);
   const [sending, setSending] = useState<{ error?: string } | null>(null);
   const fail = useRef(onFail);
   fail.current = onFail;
@@ -180,6 +181,7 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
         if (first) term.reset();
         term.write(bytes, drawn);
       },
+      onLost: () => setLost((n) => n + 1),
       // In its turn: what came before is still for the old size.
       onSize: (cols, rows) => term.write("", () => {
         term.resize(cols, rows);
@@ -193,6 +195,12 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
       if (live.current) live.current.link = null;
     };
   }, [address, shown]);
+
+  useEffect(() => {
+    if (!lost) return;
+    const timer = setTimeout(() => setLost(0), 6000);
+    return () => clearTimeout(timer);
+  }, [lost]);
 
   useEffect(() => {
     const { term, layOut } = live.current ?? {};
@@ -209,6 +217,9 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
         <div ref={host} className="w-max px-[10px] pt-1" />
       </div>
       {state !== "open" && <p role="status" className="pointer-events-none absolute inset-x-0 top-2 text-center text-[0.8125rem] text-faint">{state === "ended" ? w.terminalGone : w.connecting}</p>}
+      {lost > 0 && !sending && (
+        <p role="alert" className="absolute top-3 right-4 max-w-[80%] rounded-md border border-line bg-raised px-2.5 py-1 text-[0.75rem] text-bad shadow-sm">{w.typingLost}</p>
+      )}
       {sending && (
         <p role="status" className={`absolute top-3 right-4 flex max-w-[80%] items-center gap-2 rounded-md border border-line bg-raised px-2.5 py-1 text-[0.75rem] shadow-sm ${sending.error ? "text-bad" : "text-muted"}`}>
           {sending.error ?? <><Spinner className="text-warn" />{w.sendingPicture}</>}

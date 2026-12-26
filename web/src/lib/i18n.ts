@@ -77,6 +77,8 @@ export const en = {
   asksOther: "Waiting for your answer",
   reading: "Reading what it asks",
   useTerminal: "Answer in the terminal",
+  notWhole: "This may not be all of it. Check it in the terminal before you answer.",
+  typingLost: "Not typed: another message was being entered. Type it again.",
   keys: "Keys",
   enter: "Enter",
 
@@ -351,6 +353,8 @@ export const zh: typeof en = {
   asksOther: "正在等你确认",
   reading: "正在读取内容",
   useTerminal: "在终端里处理",
+  notWhole: "这里显示的可能不完整，请到终端里看清后再处理。",
+  typingLost: "刚才的输入没有送出：当时正在填入另一条消息，请重新输入。",
   keys: "按键",
   enter: "回车",
 

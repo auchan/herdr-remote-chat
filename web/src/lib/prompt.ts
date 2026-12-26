@@ -11,7 +11,9 @@ export interface Prompt {
   expect: string[];
 }
 
-const OPTION = /^([\s│┃|]*(?:([❯›▶➤>])\s*)?\d{1,2}[.)]\s+)(.*?)[\s│┃|]*$/;
+const OPTION = /^([\s│┃|]*(?:([❯›▶➤>])\s*)?\d{1,2}[.)]\s+)(.*)$/;
+/** The side of a box around the whole menu. A plain "|" never is one: it may be a pipe. */
+const SIDE = /^\s*[│┃]/;
 /** Not of ASCII dashes, nor behind a bar: those may be part of the command. */
 const RULE = /^\s*[─━═╭╮╰╯┌┐└┘]{4,}/;
 /** Claude Code sets the command or the change apart with these, within the question. */
@@ -22,10 +24,11 @@ const OPENING = /^\s*(Would you like to |Do you want to approve )/;
 /**
  * Finds the numbered menu an agent is waiting on. Requires the selection cursor: without it,
  * a numbered list in ordinary output would look the same. Also null if the question's beginning isn't
- * on the screen: nobody should agree to a command of which they see half.
+ * on the screen, or what is below an option may or may not belong to it: nobody should agree to a
+ * command of which they see half.
  */
 export function findPrompt(screen: string): Prompt | null {
-  const lines = screen.split("\n");
+  const lines = screen.split(/\r?\n/);
   const found: { line: number; number: number; cursor: string | undefined; label: string; indent: number }[] = [];
   for (let i = lines.length - 1; i >= 0; i--) {
     const match = OPTION.exec(lines[i]!);
@@ -42,17 +45,26 @@ export function findPrompt(screen: string): Prompt | null {
   const cursor = found.findIndex((o) => o.cursor);
   if (found.length < 2 || found[0]!.number !== 1 || cursor < 0) return null;
 
+  // Only a box has its sides taken off; any other bar is part of what is asked.
+  const boxed = found.every((option) => SIDE.test(lines[option.line]!));
+  const open = (line: string) => (boxed ? line.replace(/[│┃]\s*$/, "").replace(SIDE, (side) => " ".repeat(side.length)) : line).trimEnd();
+
   // An option goes on below, as far in as its words begin.
   let last = 0;
-  found.forEach((option, i) => {
+  for (const [i, option] of found.entries()) {
+    option.label = OPTION.exec(lines[option.line]!)![3]!;
+    if (boxed) option.label = option.label.replace(/[│┃]\s*$/, "");
+    option.label = option.label.trim();
     const next = found[i + 1]?.line ?? lines.length;
     for (last = option.line; last + 1 < next; last++) {
-      const line = lines[last + 1]!;
-      const inside = line.replace(/[│┃|]/g, " ");
-      if (!inside.trim() || RULE.test(line) || inside.length - inside.trimStart().length < option.indent) break;
-      option.label += ` ${inside.trim()}`;
+      const line = open(lines[last + 1]!);
+      if (!line.trim() || RULE.test(line)) break;
+      if (line.length - line.trimStart().length < option.indent) return null;
+      option.label += ` ${line.trim()}`;
     }
-  });
+    // Whose words are those after a gap?
+    if (i + 1 < found.length && lines.slice(last + 1, next).some((line) => open(line).trim() && !RULE.test(line))) return null;
+  }
 
   const top = found[0]!.line;
   const above = lines.slice(0, top);
@@ -60,9 +72,10 @@ export function findPrompt(screen: string): Prompt | null {
   const opening = found[cursor]!.cursor === "›" ? above.findLastIndex((line) => OPENING.test(line)) : -1;
   const first = opening >= 0 ? opening : rule + 1;
   if (opening < 0 && rule < 0) return null;
-  const question = lines.slice(first, top)
-    .filter((line) => !DASHES.test(line))
-    .map((line) => line.replace(/^\s*[│┃|]/, "").replace(/[│┃|]\s*$/, "").trimEnd());
+  const asked = lines.slice(first, top).map(open);
+  // Claude Code puts a bar before the command that it sets apart.
+  const apart = asked.some((line) => DASHES.test(line));
+  const question = asked.filter((line) => !DASHES.test(line)).map((line) => (apart ? line.replace(SIDE, "") : line));
   return {
     question: dedent(question).join("\n").trim(),
     options: found.map((option, i) => ({

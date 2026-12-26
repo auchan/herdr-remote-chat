@@ -9,7 +9,7 @@ use herdr_remote_chat::hc::{
     Applied, Snapshot, apply_event, is_valid_address, machines_from, terminal_from, terminals_of,
 };
 use herdr_remote_chat::launch::{agent_argv, command_of, found_in};
-use herdr_remote_chat::live::{Sizing, attached, styled_lines};
+use herdr_remote_chat::live::{Sizing, Typed, attached, styled_lines};
 use herdr_remote_chat::pictures::Sent;
 use herdr_remote_chat::server::{router, same_origin, shows};
 use herdr_remote_chat::spaces::{Documents, Node, branch_of, spaces_of};
@@ -529,4 +529,28 @@ fn files_keep_harmless_names() {
     assert_eq!(safe_name(r"C:\x\a`$(b).txt"), "a__(b).txt");
     assert_eq!(safe_name("nul.txt"), "file-nul.txt");
     assert_eq!(safe_name(".."), "file-");
+}
+
+#[test]
+fn typing_that_waited_too_long_is_thrown_away() {
+    let now = tokio::time::Instant::now();
+    let late = now + Typed::LONGEST;
+    let mut typed = Typed::default();
+    typed.add(b"a", now);
+    typed.add(b"b", now);
+    assert_eq!(typed.take(now), Some(b"ab".to_vec()));
+    assert!(!typed.waits() && typed.until().is_none());
+
+    typed.add(b"rm", now);
+    assert_eq!(typed.until(), Some(late));
+    typed.lose();
+    typed.add(b"\r", late); // alone it would mean something else
+    assert!(typed.waits() && typed.until().is_none());
+    assert_eq!(typed.take(late), Some(Vec::new()));
+    typed.add(b"c", late);
+    assert_eq!(typed.take(late), Some(b"c".to_vec()), "it is over");
+
+    typed.add(b"\r", now);
+    assert_eq!(typed.take(late), None);
+    assert!(!typed.add(&vec![0; Typed::MOST], now) && typed.add(b"x", now));
 }

@@ -92,12 +92,28 @@ test("a question of which the beginning is out of sight can't be answered here",
   expect(findPrompt(whole)!.question).toContain("cat > a <<X");
 });
 
+test("an option keeps the pipes of its command, or isn't offered", () => {
+  const ask = (more: string) => findPrompt(["─────", "Run?", "❯ 1. Yes", "  2. Always allow", more, "  3. No"].join("\n"));
+  expect(ask("     cat a | grep b")!.options[1]!.label).toBe("Always allow cat a | grep b");
+  expect(ask("     | grep b |")!.options[1]!.label).toBe("Always allow | grep b |");
+  // It might belong to the option.
+  expect(ask("  cat a | grep b")).toBeNull();
+  expect(ask("\n     cat a")).toBeNull();
+  const end = ["─────", "Run?", "❯ 1. Yes", "  2. Always allow a |"];
+  expect(findPrompt(end.join("\n"))!.options[1]!.label).toBe("Always allow a |");
+  expect(findPrompt([...end, "  grep b"].join("\n"))).toBeNull();
+  expect(findPrompt([...end, "", " esc to cancel"].join("\n"))!.options).toHaveLength(2);
+  // Nor does the question lose any.
+  expect(findPrompt("─────\n cat a\n | grep b |\n❯ 1. Yes\n  2. No")!.question).toBe("cat a\n| grep b |");
+});
+
 test("Codex asks without a rule", () => {
   const screen = ["• Working", "", "  Would you like to run the following command?", "", "  $ git init", "", "› 1. Yes, proceed (y)", "  2. Yes, and don't ask again for commands that", "     start with `git init` (p)", "  3. No (esc)", "", "  Press enter to confirm or esc to cancel"].join("\n");
   const prompt = findPrompt(screen)!;
   expect(prompt.question).toBe("Would you like to run the following command?\n\n$ git init");
   expect(prompt.options.map((o) => o.label)).toEqual(["Yes, proceed (y)", "Yes, and don't ask again for commands that start with `git init` (p)", "No (esc)"]);
   expect(prompt.expect.at(-1)).toBe("  3. No (esc)");
+  expect(findPrompt(screen.replaceAll("\n", "\r\n"))).toEqual(prompt);
 });
 
 test("a menu inside a box", () => {
