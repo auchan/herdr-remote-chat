@@ -20,6 +20,8 @@ export interface Look {
   lineHeight: number;
   /** Drawn here from the program's output, or only its text with colours, which needs far less data. */
   terminal: "live" | "text";
+  /** How agents are shown at first. */
+  view: "chat" | "terminal";
   gaps: 0 | 4 | 8 | 12;
   sidebar: "rail" | "hide";
   marks: "color" | "letter";
@@ -32,7 +34,7 @@ export const DEFAULT_LOOK: Look = {
   language: "system", appearance: "system", dark: "graphite", light: "paper",
   // Text for a mouse is laid out smaller than for a finger.
   zoom: touch.matches ? 100 : 120,
-  font: "", monoFont: "", monoSize: 12, monoWeight: 400, lineHeight: 100, terminal: "live", gaps: 0, sidebar: "rail", marks: "color",
+  font: "", monoFont: "", monoSize: 12, monoWeight: 400, lineHeight: 100, terminal: "live", view: "chat", gaps: 0, sidebar: "rail", marks: "color",
 };
 
 /** Limits and steps of the numbers. */
@@ -43,7 +45,7 @@ export function cleanLook(saved: unknown): Look {
   const look: Record<string, unknown> = { ...DEFAULT_LOOK };
   const given = (typeof saved === "object" && saved !== null ? saved : {}) as Record<string, unknown>;
   const allowed: Record<string, unknown[]> = {
-    language: ["system", "en", "zh"], appearance: ["system", "light", "dark"], gaps: [0, 4, 8, 12], sidebar: ["rail", "hide"], marks: ["color", "letter"], terminal: ["live", "text"],
+    language: ["system", "en", "zh"], appearance: ["system", "light", "dark"], gaps: [0, 4, 8, 12], sidebar: ["rail", "hide"], marks: ["color", "letter"], terminal: ["live", "text"], view: ["chat", "terminal"],
     dark: THEMES.filter((t) => !t.light).map((t) => t.name), light: THEMES.filter((t) => t.light).map((t) => t.name),
   };
   for (const [key, values] of Object.entries(allowed)) if (values.includes(given[key])) look[key] = given[key];

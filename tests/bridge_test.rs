@@ -240,12 +240,21 @@ async fn sync_sends_only_what_changed() {
     let log = project.join("s.jsonl");
     let line = |text: &str| format!("{}\n", json!({"type":"user","message":{"content":text}}));
     fs::write(&log, line("一")).unwrap();
-    let mut records = Default::default();
-    apply_event(&mut records, &json!({"terminals":[record("t1", "claude-code", "idle")]}));
-    app.terminals.send_replace(Snapshot { rev: 5, terminals: terminals_of(&records), ..Snapshot::default() });
-
+    let after = |turn: u64| {
+        let mut records = Default::default();
+        let mut agent = record("t1", "claude-code", "idle");
+        agent["turn"] = turn.into();
+        apply_event(&mut records, &json!({ "terminals": [agent] }));
+        app.terminals.send_replace(Snapshot { rev: 5, terminals: terminals_of(&records), ..Snapshot::default() });
+    };
     let short = Duration::from_millis(50);
     let mut at = Position { views: vec![View { address: "t1".into(), ..View::default() }], ..Position::default() };
+    // Nothing was said to it yet, so the log in its folder is another's.
+    after(0);
+    let new = wait_for_update(&app, &at, short).await;
+    assert!(new.screens.is_empty());
+    assert_eq!((new.chats[0].epoch.as_str(), new.chats[0].kind), ("new", None));
+    after(1);
     let first = wait_for_update(&app, &at, short).await;
     assert!(first.access.is_some() && first.screens.is_empty());
     let chat = first.chats.into_iter().next().unwrap();

@@ -1,13 +1,13 @@
 import { useSyncExternalStore } from "react";
 import { ApiError, api } from "./api";
-import { currentLook, onLook } from "./look";
+import { currentLook, type Look, onLook } from "./look";
 import {
   activeTab, closeIn, closeTab, dropOn, dropTab, focusedPane, followHerdr, MAX_PANES, moveTab, ONE_TAB, openAddresses,
   panesOf, parseWorkspace, patchTab, resizeSplit, reveal, selectSpace, selectTab, type Side, type Split, splitPane, type Tab,
   toNewTab, type Workspace,
 } from "./panes";
 import { mergeMessages, sameMessage } from "./turns";
-import type { AccessStatus, ChatUpdate, Message, Position, Space, SyncUpdate, Terminal } from "./types";
+import type { AccessStatus, ChatUpdate, Message, Position, Provider, Space, SyncUpdate, Terminal } from "./types";
 
 /** A picture already on the terminal's machine, and one to show here meanwhile. */
 export interface SentPicture {
@@ -48,8 +48,10 @@ interface State {
   /** Kept for every terminal seen, so that switching back is instant. */
   chats: Record<string, Chat>;
   selected: string | null;
-  /** Terminals shown as they are instead of as a chat. */
-  asTerminal: string[];
+  /** How terminals are shown where someone chose, instead of as the settings say. */
+  views: Record<string, Look["view"]>;
+  /** Agents started here that Herdr doesn't report yet. */
+  starting: Record<string, Provider>;
   /** Terminals whose own connection doesn't get through, shown as text. */
   asText: string[];
   /** Room for the list and panes next to each other. */
@@ -71,12 +73,16 @@ let state: State = {
   access: null,
   chats: {},
   selected: null,
-  asTerminal: [],
+  views: {},
+  starting: {},
   asText: [],
   wide: wideScreen.matches,
   space: ONE_TAB,
   opening: null,
 };
+/** As the terminal itself instead of a chat. */
+export const inTerminal = (s: State, address: string) => (s.views[address] ?? currentLook().view) === "terminal";
+
 const listeners = new Set<() => void>();
 let revisions = { agents: 0, access: 0 };
 let polling: AbortController | null = null;
@@ -104,12 +110,22 @@ export function useStore<T>(select: (state: State) => T): T {
   );
 }
 
+/** Nothing was said yet, so there is no log either. */
+export const isNew = (chat: Chat) => chat.epoch === "new";
+
 export const useChat = (address: string) => useStore((s) => s.chats[address] ?? EMPTY_CHAT);
 
 function applyUpdate(update: SyncUpdate) {
   if (update.agents) {
     revisions.agents = update.agents.rev;
     const { terminals, spaces, error } = update.agents;
+    for (const { address, provider } of terminals) {
+      if (!provider) continue;
+      const before = state.terminals?.find((t) => t.address === address);
+      // Someone started it by hand in the terminal in front of them, and is typing there.
+      if (before && !before.provider && !state.starting[address] && shownAddresses(state).includes(address)) setView(address, "terminal");
+      started(address);
+    }
     set({ terminals, spaces, coreError: error });
     // While Herdr can't be reached the list may be empty; that closes nothing.
     if (!error) settle();
@@ -120,15 +136,14 @@ function applyUpdate(update: SyncUpdate) {
   }
   for (const chat of update.chats ?? []) {
     const { epoch, hadChat } = state.chats[chat.address] ?? EMPTY_CHAT;
-    // A new agent has no log until its first message, so its terminal is what one is looking at
-    // and typing into. It stays; the chat is a click away.
-    if (chat.match && epoch && !hadChat && !state.asTerminal.includes(chat.address)) {
-      set({ asTerminal: [...state.asTerminal, chat.address] });
-    }
+    // Its log couldn't be found, so the terminal is what one is looking at and typing into.
+    // It stays; the chat is a click away.
+    if (chat.match && epoch === "none" && !hadChat) setView(chat.address, "terminal");
     updateChat(chat.address, (old) => {
       const messages = mergeMessages(old.messages, chat);
       const arrived = (o: Outgoing) =>
-        messages.some((m) => m.id > o.after && m.role === "user" && sameMessage(m, o));
+        // Another log, as after `/clear`, counts from the start.
+        messages.some((m) => (m.id > o.after || chat.epoch !== old.epoch) && m.role === "user" && sameMessage(m, o));
       return {
         epoch: chat.epoch,
         rev: chat.rev,
@@ -141,7 +156,7 @@ function applyUpdate(update: SyncUpdate) {
     });
   }
   for (const { address, hash, text } of update.screens ?? []) {
-    updateChat(address, () => ({ screen: { hash, text, terminal: state.asTerminal.includes(address) } }));
+    updateChat(address, () => ({ screen: { hash, text, terminal: inTerminal(state, address) } }));
   }
 }
 
@@ -182,7 +197,7 @@ export function showAsText(address: string) {
 function position(): Position {
   const views = shownAddresses(state).map((address) => {
     const { epoch, rev, screen } = state.chats[address] ?? EMPTY_CHAT;
-    const terminal = state.asTerminal.includes(address);
+    const terminal = inTerminal(state, address);
     const live = currentLook().terminal === "live" && !state.asText.includes(address);
     return { address, epoch, rev, screen: screen?.terminal === terminal ? screen.hash : "", terminal, live };
   });
@@ -252,7 +267,7 @@ function show(patch: Partial<Pick<State, "space" | "selected" | "wide">>) {
   if (next.wide) next.selected = focusedPane(activeTab(next.space)).address;
   const shown = shownAddresses(next);
   const open = next.wide ? next.space.tabs.flatMap(openAddresses) : shown;
-  set({ ...next, asTerminal: next.asTerminal.filter((a) => open.includes(a)) });
+  set({ ...next, views: Object.fromEntries(Object.entries(next.views).filter(([a]) => open.includes(a))) });
   if (state.wide && addressInUrl() !== state.selected) history.replaceState(history.state, "", urlOf(state.selected));
   if (patch.space) {
     // Each window keeps its own; a new one starts with the latest.
@@ -292,9 +307,17 @@ export const placeTab = (id: number, before: number | null, front: boolean) => {
 };
 export const openInNewTab = (address: string, before: number | null = null) => show({ space: toNewTab(state.space, address, before) });
 
+function started(address: string) {
+  if (!state.starting[address]) return;
+  const { [address]: _, ...starting } = state.starting;
+  set({ starting });
+}
+
 /** Opens a terminal that was just started, as soon as it is listed. */
-export function openWhenListed(address: string) {
-  set({ opening: address });
+export function openWhenListed(address: string, agent: Provider | null) {
+  set({ opening: address, starting: agent ? { ...state.starting, [address]: agent } : state.starting });
+  // An agent that doesn't come up has left its reason in the terminal.
+  if (agent) setTimeout(() => started(address), 20_000);
   settle();
 }
 
@@ -353,13 +376,16 @@ export const dropTerminal = (address: string, pane: number, side: Side) => show(
 
 export const mergeTab = (id: number, pane: number, side: Side) => show({ space: dropTab(state.space, id, pane, side) });
 
+const setView = (address: string, view: Look["view"]) => set({ views: { ...state.views, [address]: view } });
+
 export function setTerminalView(address: string, on: boolean) {
-  const others = state.asTerminal.filter((a) => a !== address);
-  set({ asTerminal: on ? [...others, address] : others });
+  setView(address, on ? "terminal" : "chat");
   resync();
 }
 
 let nextKey = 1;
+
+const hasLog = (chat?: Chat) => chat !== undefined && (chat.match !== null || isNew(chat));
 
 export async function sendText(address: string, text: string, pictures: SentPicture[] = []) {
   const key = nextKey++;
@@ -372,7 +398,7 @@ export async function sendText(address: string, text: string, pictures: SentPict
     await api.send(address, text, pictures.map((p) => p.path));
     change({ state: "sent" });
     // Normally the log record replaces it. Commands leave none, and other machines have no log here.
-    setTimeout(() => dismiss(address, key), state.chats[address]?.match ? 60_000 : 4_000);
+    setTimeout(() => dismiss(address, key), hasLog(state.chats[address]) ? 60_000 : 4_000);
   } catch (error) {
     change({ state: "failed", error: error instanceof Error ? error.message : String(error) });
   }
@@ -422,10 +448,12 @@ export async function start() {
 }
 
 // Which terminals the service has to read depends on how they are shown.
-let mode = currentLook().terminal;
+let { terminal: mode, view } = currentLook();
 onLook(() => {
-  if (mode === currentLook().terminal) return;
-  mode = currentLook().terminal;
-  set({ asText: [] });
+  const next = currentLook();
+  if (mode === next.terminal && view === next.view) return;
+  if (mode !== next.terminal) set({ asText: [] });
+  if (view !== next.view) set({ views: {} });
+  ({ terminal: mode, view } = next);
   if (state.connection !== "login") resync();
 });

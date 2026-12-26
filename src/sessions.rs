@@ -80,6 +80,12 @@ pub fn find_session(home: &Path, facts: &TerminalFacts) -> Option<SessionMatch> 
     }
 }
 
+/// The agent's process names a session it hasn't written down yet, as after `/clear`.
+pub fn is_unwritten(home: &Path, facts: &TerminalFacts) -> bool {
+    let id = facts.pid.filter(|_| facts.provider == Provider::Claude).and_then(|pid| claude_session_id(home, pid));
+    id.is_some_and(|id| claude_log(home, &id).is_none())
+}
+
 fn claude_session_id(home: &Path, pid: u32) -> Option<String> {
     let raw = fs::read(home.join(format!(".claude/sessions/{pid}.json"))).ok()?;
     let id = str_at(&serde_json::from_slice(&raw).ok()?, "sessionId").to_string();

@@ -18,14 +18,14 @@ const MODES: Record<string, string[]> = {
 
 const known = new Map<string, Controls>();
 
-export function useControls({ address, status, turn, provider }: Terminal) {
+export function useControls({ address, status, turn, provider }: Terminal, starting: boolean) {
   const [now, setNow] = useState(() => known.get(address) ?? null);
   const learn = (next: Controls) => {
     known.set(address, next);
     setNow(next);
   };
   useEffect(() => {
-    if (!provider) return;
+    if (!provider || starting) return;
     let gone = false;
     const read = () => {
       if (document.hidden) return;
@@ -40,7 +40,7 @@ export function useControls({ address, status, turn, provider }: Terminal) {
       clearTimeout(soon);
       clearInterval(timer);
     };
-  }, [address, status, turn, provider]);
+  }, [address, status, turn, provider, starting]);
   return [now, learn] as const;
 }
 

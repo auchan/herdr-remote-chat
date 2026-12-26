@@ -20,6 +20,8 @@ pub const HOLD: Duration = Duration::from_secs(25);
 const TICK: Duration = Duration::from_millis(300);
 const PAGE: usize = 150;
 const NO_SESSION: &str = "none";
+/// Nor can there be one: nothing was said yet.
+const NEW_SESSION: &str = "new";
 /// Terminals one client may follow at once; each may cost a run of `hc` a second.
 const MAX_VIEWS: usize = 12;
 
@@ -176,7 +178,7 @@ pub async fn wait_for_update(app: &Arc<App>, at: &Position, hold: Duration) -> U
     }
 }
 
-/// The chat if it differs from the client's, and whether there is a session at all.
+/// The chat if it differs from the client's, and whether there is one to show, if only a new one.
 async fn chat_since(app: &Arc<App>, terminal: &Terminal, at: &View) -> (Option<Chat>, bool) {
     let (app, terminal) = (app.clone(), terminal.clone());
     let (epoch, rev) = (at.epoch.clone(), at.rev);
@@ -184,9 +186,11 @@ async fn chat_since(app: &Arc<App>, terminal: &Terminal, at: &View) -> (Option<C
         let session = app.session_of(&terminal);
         let opened = session.and_then(|s| app.reader(&s).ok().map(|reader| (s, reader)));
         let Some((session, reader)) = opened else {
-            let chat = (epoch != NO_SESSION).then(|| Chat {
+            let new = app.is_new(&terminal);
+            let current = if new { NEW_SESSION } else { NO_SESSION };
+            let chat = (epoch != current).then(|| Chat {
                 address: terminal.address,
-                epoch: NO_SESSION.into(),
+                epoch: current.into(),
                 rev: 0,
                 reset: true,
                 kind: None,
@@ -194,7 +198,7 @@ async fn chat_since(app: &Arc<App>, terminal: &Terminal, at: &View) -> (Option<C
                 more: false,
                 messages: Vec::new(),
             });
-            return (chat, false);
+            return (chat, new);
         };
         let reader = reader.lock().unwrap();
         let transcript = reader.transcript();

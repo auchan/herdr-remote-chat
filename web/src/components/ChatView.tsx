@@ -7,7 +7,7 @@ import { projectOf, providerName, tidyPath } from "../lib/format";
 import { w } from "../lib/i18n";
 import { touch, useLook } from "../lib/look";
 import { activeTab, MAX_PANES, panesOf } from "../lib/panes";
-import { closeTerminal, removePane, setTerminalView, showAsText, splitFrom, toggleZoom, useChat, useShown, useStore } from "../lib/store";
+import { closeTerminal, inTerminal, isNew, removePane, setTerminalView, showAsText, splitFrom, toggleZoom, useChat, useShown, useStore } from "../lib/store";
 import type { Terminal } from "../lib/types";
 import { Approval, KeyRow } from "./Approval";
 import { StatusMark } from "./AgentList";
@@ -16,7 +16,7 @@ import type { LiveHandle } from "./LiveTerminal";
 import { ProviderIcon } from "./ProviderIcon";
 import { SessionPicker } from "./SessionPicker";
 import { Transcript } from "./Transcript";
-import { IconButton } from "./ui";
+import { IconButton, Spinner } from "./ui";
 
 // The emulator is large, and many visits never need it.
 const LiveTerminal = lazy(() => import("./LiveTerminal"));
@@ -92,11 +92,26 @@ function ZoomChip() {
   return zoomed && <span className="shrink-0 rounded bg-accent/15 px-1.5 text-[0.65625rem] font-medium text-accent">{w.zoomed(panesOf(layout).length)}</span>;
 }
 
+/** An agent nobody has said anything to yet. Its session begins with the first message. */
+function NewChat({ agent, terminal, starting }: { agent: string; terminal: Terminal; starting: boolean }) {
+  return (
+    <div className="grid min-h-0 flex-1 place-content-center justify-items-center gap-3 overflow-y-auto p-6 text-center">
+      <ProviderIcon provider={agent} className="size-9" />
+      <h2 className="text-lg font-medium">{w.newChat}</h2>
+      <p className="max-w-full truncate text-[0.8125rem] text-faint">{tidyPath(terminal.cwd)}{terminal.branch && ` · ${terminal.branch}`}</p>
+      <p role="status" className="flex h-5 items-center gap-2 text-[0.8125rem] text-muted">{starting && <><Spinner />{w.startingAgent(providerName(agent))}</>}</p>
+    </div>
+  );
+}
+
 /** One terminal, in a pane or, without one, filling a phone's screen. */
 export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number }) {
   const { address } = terminal;
   const chat = useChat(address);
-  const terminalView = useStore((s) => s.asTerminal.includes(address));
+  const terminalView = useStore((s) => inTerminal(s, address));
+  // From the click on it is the agent's, though Herdr sees it only once it runs.
+  const starting = useStore((s) => (terminal.provider ? undefined : s.starting[address]));
+  const agent = terminal.provider ?? starting ?? null;
   const [picking, setPicking] = useState(false);
   const [keyError, setKeyError] = useState<string | null>(null);
   useEffect(() => setKeyError(null), [address, terminalView]);
@@ -104,7 +119,9 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
   const loading = !chat.epoch;
   const hasSession = chat.match !== null;
   // Without a session log, the screen is all there is to show.
-  const showScreen = terminalView || !terminal.provider || (!loading && !hasSession);
+  const fresh = !terminal.remote && (starting !== undefined || isNew(chat));
+  const showScreen = terminalView || !agent || (!loading && !hasSession && !fresh);
+  const nothing = !chat.messages.length && !chat.outgoing.length && terminal.status !== "working";
   const blocked = terminal.status === "blocked";
   const failed = useStore((s) => s.asText.includes(address));
   const live = useLook().terminal === "live" && !failed;
@@ -128,7 +145,7 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
       {terminal.provider && !terminal.remote && (
         <ToolButton label={w.chooseSession} onClick={() => setPicking(true)}><History size={size} /></ToolButton>
       )}
-      {hasSession && (
+      {(hasSession || fresh) && (
         <ToolButton label={terminalView ? w.showChat : w.showTerminal} onClick={() => setTerminalView(address, !terminalView)}>
           {terminalView ? <MessageSquareText size={size} /> : <SquareTerminal size={size} />}
         </ToolButton>
@@ -144,7 +161,7 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
           <div className="min-w-0 flex-1 leading-tight">
             <h1 className="truncate text-[0.9375rem] font-semibold">{terminal.title}</h1>
             <p className="flex items-center gap-1.5 text-[0.78125rem] text-muted">
-              <ProviderIcon provider={terminal.provider} className="size-3.5" />
+              <ProviderIcon provider={agent} className="size-3.5" />
               <span className="truncate">{projectOf(terminal)}</span>
             </p>
           </div>
@@ -152,8 +169,8 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
         </header>
       : <header {...dragTerminal(address)} title={terminal.title} className="group/head relative flex h-8 shrink-0 items-center gap-2 px-3.5 text-[0.78125rem] touch:h-12">
           <Grip />
-          <ProviderIcon provider={terminal.provider} className="size-3.5 opacity-60 group-data-active/pane:opacity-100" />
-          <h1 className="shrink-0 font-medium text-muted group-data-active/pane:text-fg">{providerName(terminal.provider)}</h1>
+          <ProviderIcon provider={agent} className="size-3.5 opacity-60 group-data-active/pane:opacity-100" />
+          <h1 className="shrink-0 font-medium text-muted group-data-active/pane:text-fg">{providerName(agent)}</h1>
           <span className="min-w-0 truncate text-faint" title={terminal.cwd}>
             {tidyPath(terminal.cwd) || projectOf(terminal)}{terminal.branch && ` · ${terminal.branch}`}
           </span>
@@ -175,7 +192,7 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
           {w.guessedSession}
         </button>
       )}
-      {!loading && !hasSession && terminal.provider && (
+      {!loading && !hasSession && !fresh && !terminalView && terminal.provider && (
         <p className="border-b border-line bg-fill px-4 py-2 text-[0.8125rem] text-muted @xl:px-6">
           {terminal.remote ? w.remoteScreen : w.noSession}
         </p>
@@ -186,6 +203,7 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
           <LiveTerminal key={address} address={address} shown={shown} handle={typing} onFail={() => showAsText(address)} />
         </Suspense>
       : showScreen ? <ScreenView key={address} text={chat.screen?.text ?? null} />
+      : starting || (fresh && nothing) ? <NewChat agent={agent!} terminal={terminal} starting={starting !== undefined} />
       : loading ? <p className="flex-1 p-6 text-center text-sm text-faint">{w.loadingChat}</p>
       : <Transcript key={address} terminal={terminal} chat={chat} />}
 
@@ -200,7 +218,7 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
               {keyError && <p role="alert" className="pt-1.5 text-sm text-bad">{keyError}</p>}
             </div>
           )}
-          {!blocked && <Composer key={address} terminal={terminal} />}
+          {!blocked && <Composer key={address} terminal={starting && !showScreen ? { ...terminal, provider: starting, status: "idle" } : terminal} starting={starting !== undefined && !showScreen} />}
         </>}
       {picking && <SessionPicker terminal={terminal} match={chat.match} onClose={() => setPicking(false)} />}
     </div>

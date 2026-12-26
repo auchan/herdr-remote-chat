@@ -3,10 +3,11 @@ import { type ReactNode, useEffect, useState } from "react";
 import { renderSVG } from "uqr";
 import { api } from "../lib/api";
 import { describe, w } from "../lib/i18n";
+import { changeLook, useLook } from "../lib/look";
 import { logOut, useStore } from "../lib/store";
 import type { AccessMode, AccessSettings, AccessStatus } from "../lib/types";
 import { CopyButton } from "./Markdown";
-import { Look } from "./Look";
+import { Look, Segmented } from "./Look";
 import { Button, Group, Sheet, SettingText, settingRow } from "./ui";
 
 const MODES: AccessMode[] = ["off", "named", "tailscale", "quick"];
@@ -167,8 +168,13 @@ function Connection({ access }: { access: AccessStatus | null }) {
 }
 
 function General() {
+  const { view } = useLook();
   return (
     <Group title={w.general}>
+      <div className={`${settingRow} flex-wrap`}>
+        <SettingText title={w.showAgents} about={w.showAgentsAbout} />
+        <Segmented label={w.showAgents} options={[["chat", w.conversation], ["terminal", w.terminal]]} value={view} onChange={(to) => changeLook({ view: to })} />
+      </div>
       <div className={settingRow}>
         <SettingText title={w.thisDevice} about={w.signOutAbout} />
         <Button onClick={() => void logOut()}>{w.signOut}</Button>

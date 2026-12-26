@@ -39,6 +39,7 @@ pub struct App {
 struct CachedMatch {
     at: Instant,
     pid: Option<u32>,
+    turn: u64,
     found: Option<SessionMatch>,
 }
 
@@ -97,14 +98,26 @@ impl App {
         if let Some(cached) = self.matches.lock().unwrap().get(&terminal.address)
             && cached.at.elapsed() < FRESH
             && cached.pid == terminal.pid
+            && cached.turn == terminal.turn
         {
             return cached.found.clone();
         }
         let facts = TerminalFacts { provider, pid: terminal.pid, cwd: &terminal.cwd, title: &terminal.raw_title };
-        let found = sessions::find_session(&self.home, &facts);
-        let cached = CachedMatch { at: Instant::now(), pid: terminal.pid, found: found.clone() };
+        // Before its first turn an agent has written nothing: the folder's newest session is another's.
+        let found =
+            sessions::find_session(&self.home, &facts).filter(|s| terminal.turn > 0 || s.kind != MatchKind::Directory);
+        let cached = CachedMatch { at: Instant::now(), pid: terminal.pid, turn: terminal.turn, found: found.clone() };
         self.matches.lock().unwrap().insert(terminal.address.clone(), cached);
         found
+    }
+
+    /// Without a session: whether that is because nothing was said yet. Blocking.
+    pub fn is_new(&self, terminal: &Terminal) -> bool {
+        let provider = terminal.provider.as_deref().filter(|_| !terminal.remote).and_then(Provider::parse);
+        provider.is_some_and(|provider| {
+            let facts = TerminalFacts { provider, pid: terminal.pid, cwd: &terminal.cwd, title: &terminal.raw_title };
+            terminal.turn == 0 || sessions::is_unwritten(&self.home, &facts)
+        })
     }
 
     /// What an agent runs with, given its screen. Blocking, like [`Self::session_of`].

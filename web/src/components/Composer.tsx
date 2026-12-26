@@ -24,7 +24,8 @@ const drafts = new Map<string, string>();
 const attachments = new Map<string, Attached[]>();
 const touch = matchMedia("(pointer: coarse)");
 
-export function Composer({ terminal }: { terminal: Terminal }) {
+/** While the agent is starting one can already write, but not send. */
+export function Composer({ terminal, starting = false }: { terminal: Terminal; starting?: boolean }) {
   const { address } = terminal;
   const [text, setText] = useState(() => drafts.get(address) ?? "");
   const [stopping, setStopping] = useState(false);
@@ -33,7 +34,7 @@ export function Composer({ terminal }: { terminal: Terminal }) {
   const picker = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const working = terminal.status === "working";
-  const [now, learn] = useControls(terminal);
+  const [now, learn] = useControls(terminal, starting);
 
   const change = (value: string) => {
     drafts.set(address, value);
@@ -59,7 +60,7 @@ export function Composer({ terminal }: { terminal: Terminal }) {
   };
   const ready = pictures.filter((p): p is SentPicture & Attached => p.path !== undefined);
   const shown = pictures.filter((p) => p.name === undefined);
-  const sendable = ready.length === pictures.length && (text.trim() !== "" || ready.length > 0);
+  const sendable = !starting && ready.length === pictures.length && (text.trim() !== "" || ready.length > 0);
 
   useLayoutEffect(() => {
     const el = area.current!;

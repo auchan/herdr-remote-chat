@@ -1,5 +1,5 @@
 use herdr_remote_chat::parsers::Provider;
-use herdr_remote_chat::sessions::{MatchKind, TerminalFacts, find_session, is_session_log};
+use herdr_remote_chat::sessions::{MatchKind, TerminalFacts, find_session, is_session_log, is_unwritten};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -34,6 +34,9 @@ fn claude_uses_the_process_session_over_newer_ones() {
     let found = find_session(home, &facts(Provider::Claude, 42, r"F:\work", "")).unwrap();
     assert_eq!((found.path, found.kind), (mine, MatchKind::Exact));
     assert_eq!(find_session(home, &facts(Provider::Claude, 43, r"F:\work", "")), None);
+
+    let unwritten = |pid| is_unwritten(home, &facts(Provider::Claude, pid, r"F:\work", ""));
+    assert!(unwritten(43) && !unwritten(42) && !unwritten(99));
 
     let guess = find_session(home, &facts(Provider::Claude, 99, r"F:\work", "")).unwrap();
     assert_eq!((guess.path, guess.kind), (newer, MatchKind::Directory));

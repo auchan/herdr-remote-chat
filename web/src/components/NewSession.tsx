@@ -41,7 +41,7 @@ function useStart(done: () => void) {
     setStarting(agent ?? "terminal");
     setError(null);
     try {
-      openWhenListed((await api.startTerminal(where, agent)).address);
+      openWhenListed((await api.startTerminal(where, agent)).address, agent);
       done();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

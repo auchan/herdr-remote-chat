@@ -74,6 +74,11 @@ export const en = {
   showTerminal: "Show the terminal",
   guessedSession: "This session was guessed from the folder and may belong to another terminal. Tap to check.",
   remoteScreen: "Conversations on other machines can't be read, so this shows the terminal's screen.",
+  newChat: "New conversation",
+  startingAgent: (name: string) => `Starting ${name}`,
+  showAgents: "Show agents as",
+  showAgentsAbout: "The button at the top of an agent switches just that one.",
+  conversation: "Conversation",
   noSession: "No conversation found for this terminal yet, so this shows its screen.",
   loadingChat: "Loading the conversation",
 
@@ -328,6 +333,11 @@ export const zh: typeof en = {
   showTerminal: "查看终端",
   guessedSession: "这是按目录猜的会话，可能不是这个终端的。点这里核对。",
   remoteScreen: "远程机器上的对话记录读不到，这里显示终端画面。",
+  newChat: "新对话",
+  startingAgent: (name: string) => `正在启动 ${name}`,
+  showAgents: "Agent 默认显示为",
+  showAgentsAbout: "点 Agent 顶部的切换按钮，可以只切换那一个。",
+  conversation: "对话",
   noSession: "还没有找到这个终端的对话记录，先显示终端画面。",
   loadingChat: "正在加载对话",
 

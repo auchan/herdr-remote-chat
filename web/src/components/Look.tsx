@@ -11,7 +11,7 @@ import { Button, Group, SettingText, settingRow } from "./ui";
 const MONO = ["JetBrains Mono", "Cascadia Code", "Cascadia Mono", "Fira Code", "Source Code Pro", "IBM Plex Mono", "Hack", "Consolas", "SF Mono", "Menlo", "Monaco", "DejaVu Sans Mono", "Ubuntu Mono", "Courier New"];
 const SANS = ["Inter", "Segoe UI", "SF Pro Text", "Helvetica Neue", "Arial", "Roboto", "Noto Sans", "Ubuntu", "Cantarell", "Verdana", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC"];
 
-function Segmented<T extends string | number>({ label, options, value, onChange }: {
+export function Segmented<T extends string | number>({ label, options, value, onChange }: {
   label: string;
   options: [T, string][];
   value: T;
