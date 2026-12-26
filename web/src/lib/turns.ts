@@ -1,3 +1,4 @@
+import { w } from "./i18n";
 import type { ChatUpdate, Message, ToolCall } from "./types";
 
 export type Step = { type: "tool"; key: string; tool: ToolCall } | { type: "thinking"; key: string; text: string };
@@ -74,18 +75,14 @@ export function countDiff(diff: string): { added: number; removed: number } {
   return { added, removed };
 }
 
-export function summarize(steps: Step[]): string {
-  const count = (kind: ToolCall["kind"]) => steps.filter((s) => s.type === "tool" && s.tool.kind === kind).length;
-  const files = new Set(steps.flatMap((s) => (s.type === "tool" && s.tool.kind === "edit" ? [s.tool.target ?? s.key] : [])));
-  const parts = [
-    files.size && `编辑了 ${files.size} 个文件`,
-    count("command") && `运行了 ${count("command")} 条命令`,
-    count("read") && `读取了 ${count("read")} 个文件`,
-    count("search") && `搜索了 ${count("search")} 次`,
-    count("web") && `查了 ${count("web")} 次网页`,
-    count("agent") && `派出了 ${count("agent")} 个子 Agent`,
-    count("plan") && "更新了计划",
-    count("other") && `调用了 ${count("other")} 个工具`,
-  ].filter(Boolean);
-  return parts.length ? parts.join("，") : "思考过程";
+export function summarize(steps: Step[], words = w): string {
+  const tools = steps.flatMap((s) => (s.type === "tool" ? [s.tool] : []));
+  // Editing one file five times is still one file.
+  const files = new Set(tools.filter((t) => t.kind === "edit").map((t) => t.target ?? t));
+  const kinds = ["edit", "command", "read", "search", "web", "agent", "plan", "other"] as const;
+  const parts = kinds.flatMap((kind) => {
+    const n = kind === "edit" ? files.size : tools.filter((t) => t.kind === kind).length;
+    return n ? [words.summary[kind](n)] : [];
+  });
+  return parts.length ? words.summaryOf(parts) : words.thinking;
 }

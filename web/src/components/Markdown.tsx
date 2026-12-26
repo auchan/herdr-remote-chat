@@ -2,6 +2,7 @@ import { Check, Copy } from "lucide-react";
 import { memo, type ReactNode, useEffect, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { w } from "../lib/i18n";
 
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -14,7 +15,7 @@ export function CopyButton({ text }: { text: string }) {
   return (
     <button
       type="button"
-      aria-label={copied ? "已复制" : "复制"}
+      aria-label={copied ? w.copied : w.copy}
       className="grid size-8 place-items-center rounded-md text-faint hover:bg-fill-strong hover:text-fg touch:size-10"
       onClick={async () => {
         await navigator.clipboard.writeText(text);
@@ -43,7 +44,7 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
   return (
     <div className="overflow-hidden rounded-xl border border-line bg-side">
       <div className="flex items-center justify-between pr-1 pl-4 text-xs text-faint">
-        {language || "文本"}
+        {language || w.text}
         <CopyButton text={code} />
       </div>
       <pre className="overflow-x-auto px-4 pb-3.5 font-mono text-[13px] leading-[1.6]">
@@ -68,7 +69,7 @@ const components: Components = {
     return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
   },
   table: ({ children }) => <div className="table"><table>{children}</table></div>,
-  img: ({ alt }) => <span className="text-faint">[图片{alt ? `：${alt}` : ""}]</span>,
+  img: ({ alt }) => <span className="text-faint">{w.image(alt ?? "")}</span>,
 };
 
 const plugins = [remarkGfm];

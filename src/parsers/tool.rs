@@ -158,7 +158,7 @@ fn clip_lines(diff: &str) -> String {
         return clip_text(diff, 16_000);
     }
     let head: Vec<&str> = diff.lines().take(MAX_DIFF_LINES).collect();
-    clip_text(&format!("{}\n…（另有 {} 行）", head.join("\n"), total - MAX_DIFF_LINES), 16_000)
+    clip_text(&format!("{}\n… ({} more lines)", head.join("\n"), total - MAX_DIFF_LINES), 16_000)
 }
 
 /// Code-mode calls are JavaScript; the command is nearly always the longest string in it.

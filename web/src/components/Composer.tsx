@@ -2,6 +2,7 @@ import { ArrowUp, Square } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { providerName } from "../lib/format";
+import { w } from "../lib/i18n";
 import { sendText } from "../lib/store";
 import type { Terminal } from "../lib/types";
 
@@ -47,15 +48,15 @@ export function Composer({ terminal }: { terminal: Terminal }) {
 
   return (
     <div className="mx-auto w-full max-w-3xl px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
-      {error && <p className="px-2 pb-1.5 text-sm text-bad">停止失败：{error}</p>}
+      {error && <p className="px-2 pb-1.5 text-sm text-bad">{w.stopFailed(error)}</p>}
       <div className="flex items-end gap-1.5 rounded-3xl border border-line bg-raised p-1.5 pl-4 shadow-[0_2px_12px_rgb(0_0_0/0.05)] focus-within:border-faint">
         <textarea
           ref={area}
           rows={1}
           value={text}
           enterKeyHint={touch.matches ? "enter" : "send"}
-          aria-label="消息"
-          placeholder={terminal.provider ? (working ? "补充说明，会排队发送" : `给 ${providerName(terminal.provider)} 发消息`) : "输入命令"}
+          aria-label={w.message}
+          placeholder={terminal.provider ? (working ? w.queue : w.messageTo(providerName(terminal.provider))) : w.typeCommand}
           className="max-h-50 min-h-9 flex-1 resize-none bg-transparent py-1.5 text-base outline-none placeholder:text-faint sm:text-[15px] touch:min-h-11 touch:py-2.5"
           onChange={(e) => change(e.target.value)}
           onKeyDown={(e) => {
@@ -68,8 +69,8 @@ export function Composer({ terminal }: { terminal: Terminal }) {
         {working && (
           <button
             type="button"
-            aria-label="停止"
-            title="停止"
+            aria-label={w.stop}
+            title={w.stop}
             disabled={stopping}
             onClick={() => void stop()}
             className="grid size-9 shrink-0 place-items-center rounded-full bg-fill hover:bg-fill-strong disabled:opacity-40 touch:size-11"
@@ -80,8 +81,8 @@ export function Composer({ terminal }: { terminal: Terminal }) {
         {(!working || text.trim()) && (
           <button
             type="button"
-            aria-label="发送"
-            title="发送"
+            aria-label={w.send}
+            title={w.send}
             disabled={!text.trim()}
             onClick={submit}
             className="grid size-9 shrink-0 place-items-center rounded-full bg-fg text-bg disabled:bg-fill-strong disabled:text-faint touch:size-11"

@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef } from "react";
+import { w } from "../lib/i18n";
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement>;
 
@@ -53,7 +54,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
       <div className="flex max-h-[88dvh] flex-col">
         <header className="flex items-center justify-between border-b border-line py-2 pr-2 pl-5">
           <h2 className="font-semibold">{title}</h2>
-          <IconButton label="关闭" onClick={onClose}><X size={18} /></IconButton>
+          <IconButton label={w.close} onClick={onClose}><X size={18} /></IconButton>
         </header>
         <div className="overflow-y-auto px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">{children}</div>
       </div>

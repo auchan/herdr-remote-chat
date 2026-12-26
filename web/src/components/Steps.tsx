@@ -1,6 +1,7 @@
 import { Bot, Brain, ChevronRight, FileText, Globe, ListTodo, type LucideIcon, Pencil, Search, Terminal, Wrench } from "lucide-react";
 import { useState } from "react";
 import { baseName } from "../lib/format";
+import { w } from "../lib/i18n";
 import { countDiff, type Step, summarize } from "../lib/turns";
 import type { ToolCall } from "../lib/types";
 import { CopyButton } from "./Markdown";
@@ -69,17 +70,17 @@ function ToolRow({ tool, running }: { tool: ToolCall; running: boolean }) {
           {labelOf(tool)}
         </span>
         {tool.diff && <DiffCount diff={tool.diff} />}
-        {tool.isError && <span className="shrink-0 text-xs text-bad">失败</span>}
+        {tool.isError && <span className="shrink-0 text-xs text-bad">{w.failed}</span>}
         <ChevronRight size={14} className={`ml-auto shrink-0 text-faint transition-transform ${open ? "rotate-90" : ""}`} />
       </button>
       {open && (
         <div className="space-y-2 py-2 pr-1 pl-2 sm:pl-8">
           {isFile(tool) && <div className="font-mono text-xs break-all text-faint">{tool.target}</div>}
           {tool.diff ? <Diff text={tool.diff} />
-          : tool.kind === "command" && tool.target ? <Output label="命令" text={tool.target} />
+          : tool.kind === "command" && tool.target ? <Output label={w.command} text={tool.target} />
           : tool.input && !isFile(tool) && <Output label={tool.name} text={tool.input} />}
-          {tool.output && !(tool.diff && !tool.isError) && <Output label={tool.isError ? "错误" : "结果"} text={tool.output} bad={tool.isError} />}
-          {running && <div className="text-xs text-faint">还在运行</div>}
+          {tool.output && !(tool.diff && !tool.isError) && <Output label={tool.isError ? w.error : w.result} text={tool.output} bad={tool.isError} />}
+          {running && <div className="text-xs text-faint">{w.stillRunning}</div>}
         </div>
       )}
     </li>
@@ -121,10 +122,10 @@ export function Steps({ steps, live }: { steps: Step[]; live: boolean }) {
         className="flex min-h-8 max-w-full items-center gap-2 rounded-lg px-2 text-left text-sm text-muted hover:text-fg touch:min-h-10"
       >
         {current?.type === "tool" ?
-          <span className="shimmer truncate">{current.tool.kind === "command" ? "正在运行 " : "正在处理 "}{labelOf(current.tool)}</span>
+          <span className="shimmer truncate">{(current.tool.kind === "command" ? w.running : w.handling)(labelOf(current.tool))}</span>
         : <span className="truncate">{summarize(steps)}</span>}
         {diffs.length > 0 && <DiffCount diff={diffs.join("\n")} />}
-        {failed && <span className="size-1.5 shrink-0 rounded-full bg-bad" title="有步骤失败" />}
+        {failed && <span className="size-1.5 shrink-0 rounded-full bg-bad" title={w.stepFailed} />}
         <ChevronRight size={14} className={`shrink-0 text-faint transition-transform ${open ? "rotate-90" : ""}`} />
       </button>
       {open && (

@@ -74,7 +74,7 @@ fn result_text(content: Option<&Value>) -> String {
         Some(Value::Array(items)) => items
             .iter()
             .map(|item| match str_at(item, "type") {
-                "image" => "[图片]",
+                "image" => "[image]",
                 _ => str_at(item, "text"),
             })
             .collect::<Vec<_>>()

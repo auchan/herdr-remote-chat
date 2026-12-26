@@ -17,7 +17,7 @@ pub fn spawn(port: u16, token: Option<&str>) -> Result<(Child, Log), Error> {
             "/usr/local/bin/cloudflared",
         ],
     )
-    .ok_or_else(|| Error::new("cloudflared_missing", "没有找到 cloudflared，请先安装"))?;
+    .ok_or_else(|| Error::new("cloudflared_missing", "cloudflared is not installed"))?;
 
     let mut cmd = process::command(program);
     cmd.args(["tunnel", "--no-autoupdate", "--protocol", "http2"]);
@@ -63,7 +63,7 @@ pub fn read_log_line(line: &str) -> Option<LogLine> {
     if line.contains("status 429") {
         return Some(LogLine::Error(Error::new(
             "rate_limited",
-            "Cloudflare 暂时限制了临时地址的创建（429）。请稍后再试，或换一种连接方式。",
+            "Cloudflare is limiting temporary addresses (429). Try later, or use another connection.",
         )));
     }
     if let Some(start) = line.find("https://") {
@@ -74,7 +74,7 @@ pub fn read_log_line(line: &str) -> Option<LogLine> {
         }
     }
     if line.contains("token is not valid") {
-        return Some(LogLine::Error(Error::new("bad_tunnel_token", "隧道 token 无效")));
+        return Some(LogLine::Error(Error::new("bad_tunnel_token", "The tunnel token is not valid")));
     }
     let message = line.split_once(" ERR ").map(|(_, m)| m).or_else(|| line.contains("failed").then_some(line))?;
     Some(LogLine::Error(Error::new("cloudflared", message.trim())))

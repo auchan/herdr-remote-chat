@@ -90,7 +90,7 @@ fn output_text(output: Option<&Value>) -> (String, bool) {
         Some(Value::Array(items)) => items
             .iter()
             .map(|i| match str_at(i, "type") {
-                "input_image" => "[图片]",
+                "input_image" => "[image]",
                 _ => str_at(i, "text"),
             })
             .collect::<Vec<_>>()

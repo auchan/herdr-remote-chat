@@ -42,6 +42,7 @@ export interface AccessStatus {
   mode: AccessMode;
   url: string | null;
   error: string | null;
+  errorCode: string | null;
   actionUrl: string | null;
 }
 

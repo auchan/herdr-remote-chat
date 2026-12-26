@@ -96,7 +96,7 @@ impl Access {
             AccessMode::Quick | AccessMode::Named => {
                 let named = mode == AccessMode::Named;
                 if named && config.tunnel_token.is_empty() {
-                    return self.fail(mode, Error::new("no_tunnel_token", "还没有填写隧道 token"));
+                    return self.fail(mode, Error::new("no_tunnel_token", "The tunnel token is missing"));
                 }
                 let url = (named && !config.tunnel_url.is_empty()).then(|| config.tunnel_url.clone());
                 let token = named.then_some(config.tunnel_token.as_str());
@@ -146,7 +146,7 @@ impl Access {
         if matches!(&*running, Some(Running::Cloudflared { generation: g, .. }) if *g == generation) {
             *running = None;
             let mode = self.status.borrow().mode;
-            let exited = || Error::new("cloudflared_exited", "cloudflared 已退出");
+            let exited = || Error::new("cloudflared_exited", "cloudflared stopped");
             self.fail(mode, last_error.unwrap_or_else(exited));
         }
     }

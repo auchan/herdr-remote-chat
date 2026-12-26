@@ -19,8 +19,8 @@ pub async fn serve(uri: Uri) -> Response {
     let path = if path.is_empty() { "index.html" } else { path };
     let Some(file) = Dist::get(path) else {
         return if path == "index.html" {
-            let help = "<!doctype html><meta charset=utf-8><p>界面还没有构建。请在 <code>web</code> 目录运行 \
-                        <code>npm install &amp;&amp; npm run build</code>，然后重新编译。</p>";
+            let help = "<!doctype html><meta charset=utf-8><p>The web page has not been built. Run \
+                        <code>npm ci &amp;&amp; npm run build</code> in <code>web</code>, then compile again.</p>";
             (StatusCode::SERVICE_UNAVAILABLE, Html(help)).into_response()
         } else {
             StatusCode::NOT_FOUND.into_response()

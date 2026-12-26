@@ -8,7 +8,7 @@ See and steer the coding agents in herdr-core (`hc`) from your phone. One Rust p
 - When an agent waits for an approval, choose the answer on your phone
 - For agents on other machines and for plain terminals, shows the terminal's screen and lets you type
 
-The web page is in Chinese only for now; the desktop panel is in English.
+The web page is in English or Chinese, following the phone's language; the desktop panel is in English.
 
 ## Getting started
 

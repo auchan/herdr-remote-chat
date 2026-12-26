@@ -180,7 +180,7 @@ async fn follow(tx: &watch::Sender<Snapshot>) -> Result<(), String> {
 
     let mut cmd = hc_command();
     cmd.args(["events", "--json"]).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut child = cmd.spawn().map_err(|e| format!("无法运行 hc：{e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("cannot run hc: {e}"))?;
     let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
     let started = tokio::time::Instant::now();
     let mut records = Records::new();
@@ -191,8 +191,8 @@ async fn follow(tx: &watch::Sender<Snapshot>) -> Result<(), String> {
         let line = match timeout(limit, lines.next_line()).await {
             Ok(Ok(Some(line))) => line,
             Err(_) if connected => return Ok(()),
-            Err(_) => return Err("herdr-core 没有响应".into()),
-            Ok(_) => return Err("herdr-core 连接已断开".into()),
+            Err(_) => return Err("it does not respond".into()),
+            Ok(_) => return Err("the connection was lost".into()),
         };
         let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
         match apply_event(&mut records, &event) {

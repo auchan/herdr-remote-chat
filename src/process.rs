@@ -36,8 +36,11 @@ impl From<String> for Failure {
 }
 
 pub async fn run(mut cmd: Command, timeout: Duration) -> Result<String, Failure> {
-    let mut child =
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("无法启动程序：{e}"))?;
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot start the program: {e}"))?;
     let (mut stdout, mut stderr) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let finished = tokio::time::timeout(timeout, async {
@@ -50,12 +53,12 @@ pub async fn run(mut cmd: Command, timeout: Duration) -> Result<String, Failure>
     let said = [err.trim(), out.trim()].into_iter().find(|s| !s.is_empty()).unwrap_or("");
     match finished {
         // What it printed so far usually says what it is waiting for.
-        Err(_) => Err(format!("{} 秒内没有完成。{said}", timeout.as_secs()).into()),
-        Ok(Err(e)) => Err(format!("程序运行失败：{e}").into()),
+        Err(_) => Err(format!("not finished within {} seconds. {said}", timeout.as_secs()).into()),
+        Ok(Err(e)) => Err(format!("the program failed: {e}").into()),
         Ok(Ok(status)) if status.success() => Ok(out.into_owned()),
         Ok(Ok(status)) => Err(Failure {
             code: status.code(),
-            message: if said.is_empty() { format!("程序退出（{status}）") } else { said.to_string() },
+            message: if said.is_empty() { format!("the program ended ({status})") } else { said.to_string() },
         }),
     }
 }

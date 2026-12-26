@@ -1,12 +1,13 @@
+import { describe, w } from "./i18n";
 import type { AccessSettings, AccessStatus, Message, SessionSummary, SyncUpdate } from "./types";
 
 /** `unauthorized`: log in to the bridge. `gateway`: the login in front of it (Cloudflare Access) expired. */
 export class ApiError extends Error {
   constructor(
     readonly code: string,
-    message: string,
+    message = "",
   ) {
-    super(message);
+    super(describe(code, message));
   }
 }
 
@@ -23,12 +24,12 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     });
   } catch (error) {
     if (signal?.aborted) throw error;
-    throw new ApiError("offline", "连接不上电脑");
+    throw new ApiError("offline");
   }
-  if (response.type === "opaqueredirect") throw new ApiError("gateway", "登录已过期");
+  if (response.type === "opaqueredirect") throw new ApiError("gateway");
   const data = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(data?.code ?? "http", data?.error ?? `请求失败（${response.status}）`);
-  if (data === null) throw new ApiError("http", "收到了无法识别的响应");
+  if (!response.ok) throw new ApiError(data?.code ?? "failed", data?.error ?? w.requestFailed(response.status));
+  if (data === null) throw new ApiError("http");
   return data as T;
 }
 

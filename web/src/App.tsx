@@ -4,6 +4,7 @@ import { ChatView } from "./components/ChatView";
 import { Login } from "./components/Login";
 import { Settings } from "./components/Settings";
 import { Button } from "./components/ui";
+import { w } from "./lib/i18n";
 import { closeTerminal, useStore } from "./lib/store";
 
 export function App() {
@@ -21,12 +22,12 @@ export function App() {
   return (
     <div className="flex h-dvh flex-col">
       {connection === "offline" && (
-        <p role="status" className="bg-fill px-4 pt-[max(0.375rem,env(safe-area-inset-top))] pb-1.5 text-center text-[13px] text-muted">连接不上电脑，正在重试</p>
+        <p role="status" className="bg-fill px-4 pt-[max(0.375rem,env(safe-area-inset-top))] pb-1.5 text-center text-[13px] text-muted">{w.offline}</p>
       )}
       {connection === "gateway" && (
         <div role="alert" className="flex items-center justify-center gap-3 bg-warn-fill px-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 text-sm text-warn">
-          登录已过期
-          <Button onClick={() => location.reload()}>重新登录</Button>
+          {w.signInExpired}
+          <Button onClick={() => location.reload()}>{w.signInAgain}</Button>
         </div>
       )}
       <div className="flex min-h-0 flex-1">
@@ -37,10 +38,10 @@ export function App() {
           {terminal ? <ChatView terminal={terminal} />
           : selected && terminals ?
             <div className="grid h-full place-content-center justify-items-center gap-4 p-6 text-center text-muted">
-              <p>这个终端已经关闭了。</p>
-              <Button onClick={closeTerminal}>返回列表</Button>
+              <p>{w.terminalGone}</p>
+              <Button onClick={closeTerminal}>{w.backToList}</Button>
             </div>
-          : <p className="grid h-full place-content-center p-6 text-sm text-faint">{selected ? "正在连接" : "选择一个 Agent 查看对话"}</p>}
+          : <p className="grid h-full place-content-center p-6 text-sm text-faint">{selected ? w.connecting : w.chooseAgent}</p>}
         </main>
       </div>
       {settings && <Settings onClose={() => setSettings(false)} />}

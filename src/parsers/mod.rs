@@ -325,7 +325,7 @@ pub fn read_first_record(path: &Path) -> Option<Value> {
 
 pub fn clip_text(input: &str, max_chars: usize) -> String {
     match input.char_indices().nth(max_chars) {
-        Some((idx, _)) => format!("{}\n…（已截断）", &input[..idx]),
+        Some((idx, _)) => format!("{}\n… (cut off here)", &input[..idx]),
         None => input.to_string(),
     }
 }

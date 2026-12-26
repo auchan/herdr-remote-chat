@@ -1,8 +1,8 @@
 {
   "name": "Herdr Remote",
   "short_name": "Herdr",
-  "description": "在手机上查看和指挥 Herdr 里的编码 Agent",
-  "lang": "zh-CN",
+  "description": "See and steer the coding agents in Herdr from your phone",
+  "lang": "en",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",

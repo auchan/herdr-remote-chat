@@ -19,7 +19,7 @@ async fn tailscale(args: &[&str]) -> Result<String, Error> {
         "tailscale",
         &[r"C:\Program Files\Tailscale\tailscale.exe", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"],
     )
-    .ok_or_else(|| Error::new("tailscale_missing", "没有找到 Tailscale，请先安装并登录"))?;
+    .ok_or_else(|| Error::new("tailscale_missing", "Tailscale is not installed"))?;
     let mut cmd = process::command(program);
     cmd.args(args);
     Ok(process::run(cmd, TIMEOUT).await?)
@@ -52,7 +52,7 @@ pub fn root_mapping(status: &Value, host: &str, port: u16) -> Mapping {
     if ours.iter().any(|o| o == proxy.trim_end_matches('/')) {
         Mapping::Ours
     } else {
-        Mapping::Taken(if proxy.is_empty() { "其他内容".into() } else { proxy.into() })
+        Mapping::Taken(if proxy.is_empty() { "something else".into() } else { proxy.into() })
     }
 }
 
@@ -61,12 +61,16 @@ async fn host_name() -> Result<String, Error> {
     if status["BackendState"] != "Running" {
         let url = status["AuthURL"].as_str().filter(|u| !u.is_empty()).map(str::to_string);
         return Err(Error {
-            action_url: url, ..Error::new("tailscale_offline", "Tailscale 还没有登录或没有运行")
+            action_url: url,
+            ..Error::new("tailscale_offline", "Tailscale is signed out or not running")
         });
     }
     match status.pointer("/Self/DNSName").and_then(Value::as_str) {
         Some(name) if !name.is_empty() => Ok(name.trim_end_matches('.').to_string()),
-        _ => Err(Error::new("tailscale_no_name", "Tailscale 没有给出设备域名，请在后台开启 MagicDNS")),
+        _ => Err(Error::new(
+            "tailscale_no_name",
+            "Tailscale gave this computer no name. Turn on MagicDNS in its admin console.",
+        )),
     }
 }
 
@@ -76,7 +80,10 @@ pub async fn serve(port: u16) -> Result<String, Error> {
     match root_mapping(&status, &host, port) {
         Mapping::Ours => {}
         Mapping::Taken(by) => {
-            return Err(Error::new("tailscale_taken", format!("https://{host} 已经指向 {by}，为避免覆盖没有改动它")));
+            return Err(Error::new(
+                "tailscale_taken",
+                format!("https://{host} already points to {by}, so it was left alone"),
+            ));
         }
         Mapping::Free => {
             tailscale(&["serve", "--bg", "--https=443", &format!("http://127.0.0.1:{port}")]).await?;

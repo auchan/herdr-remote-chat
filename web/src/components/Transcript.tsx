@@ -1,6 +1,7 @@
 import { ArrowDown, CircleAlert, LoaderCircle } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { clock } from "../lib/format";
+import { w } from "../lib/i18n";
 import { type Chat, dismiss, loadEarlier, type Outgoing, sendText } from "../lib/store";
 import { toTurns, type Turn } from "../lib/turns";
 import type { Terminal } from "../lib/types";
@@ -16,7 +17,7 @@ const TurnView = memo(function TurnView({ turn, live }: { turn: Turn; live: bool
       <article className="flex flex-col items-end gap-1" title={clock(turn.timestamp)}>
         <div className={bubble}>
           {turn.blocks.map((b) => b.type === "text" && <span key={b.key}>{b.text}</span>)}
-          {turn.images > 0 && <div className="text-sm text-muted">{turn.images} 张图片</div>}
+          {turn.images > 0 && <div className="text-sm text-muted">{w.images(turn.images)}</div>}
         </div>
       </article>
     );
@@ -36,7 +37,7 @@ function OutgoingView({ address, message }: { address: string; message: Outgoing
       <div className={`${bubble} ${message.state === "sending" ? "opacity-60" : ""}`}>{message.text}</div>
       {message.state === "failed" ?
         <div className="flex flex-wrap items-center justify-end gap-x-3 text-sm text-bad">
-          <span className="flex items-center gap-1.5"><CircleAlert size={14} />没有发送：{message.error}</span>
+          <span className="flex items-center gap-1.5"><CircleAlert size={14} />{w.notSent(message.error ?? "")}</span>
           <button
             type="button"
             className="min-h-9 font-medium underline underline-offset-2"
@@ -45,11 +46,11 @@ function OutgoingView({ address, message }: { address: string; message: Outgoing
               void sendText(address, message.text);
             }}
           >
-            重试
+            {w.retry}
           </button>
-          <button type="button" className="min-h-9 text-muted" onClick={() => dismiss(address, message.key)}>删除</button>
+          <button type="button" className="min-h-9 text-muted" onClick={() => dismiss(address, message.key)}>{w.remove}</button>
         </div>
-      : <div className="text-xs text-faint">{message.state === "sending" ? "发送中" : "已送达"}</div>}
+      : <div className="text-xs text-faint">{message.state === "sending" ? w.sending : w.sent}</div>}
     </article>
   );
 }
@@ -112,7 +113,7 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
           {chat.more && (
             <div className="text-center">
               <Button variant="quiet" disabled={loading} onClick={() => void earlier()}>
-                {loading ? "加载中" : "查看更早的消息"}
+                {loading ? w.loading : w.earlier}
               </Button>
             </div>
           )}
@@ -121,7 +122,7 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
           {working && !busyInSteps && (
             <div className="flex items-center gap-2 text-sm">
               <LoaderCircle size={15} className="animate-spin text-faint" />
-              <span className="shimmer truncate">{terminal.statusMsg || "正在工作"}</span>
+              <span className="shimmer truncate">{terminal.statusMsg || w.working}</span>
             </div>
           )}
         </div>
@@ -129,7 +130,7 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
       {away && (
         <button
           type="button"
-          aria-label="回到最新消息"
+          aria-label={w.toLatest}
           onClick={toEnd}
           className="absolute bottom-3 left-1/2 grid size-10 -translate-x-1/2 place-items-center rounded-full border border-line bg-raised shadow-md"
         >

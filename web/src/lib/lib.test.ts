@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { describe, en, wordsFor, zh } from "./i18n";
 import { findPrompt } from "./prompt";
 import { countDiff, mergeMessages, summarize, toTurns } from "./turns";
 import type { Message, ToolCall } from "./types";
@@ -16,7 +17,9 @@ test("consecutive assistant records form one turn with folded steps", () => {
   const turns = toTurns(messages);
   expect(turns.map((t) => t.blocks.map((b) => b.type))).toEqual([["text"], ["steps", "text", "steps"]]);
   const steps = turns[1]!.blocks[0]!;
-  expect(steps.type === "steps" && summarize(steps.steps)).toBe("编辑了 1 个文件，运行了 1 条命令");
+  if (steps.type !== "steps") throw new Error("not steps");
+  expect(summarize(steps.steps, en)).toBe("Edited 1 file, ran 1 command");
+  expect(summarize(steps.steps, zh)).toBe("编辑了 1 个文件，运行了 1 条命令");
 });
 
 test("unchanged turns keep their identity", () => {
@@ -69,4 +72,16 @@ test("a menu inside a box", () => {
 test("ordinary numbered lists are not menus", () => {
   expect(findPrompt("Plan:\n1. do this\n2. do that")).toBeNull();
   expect(findPrompt("")).toBeNull();
+});
+
+test("the device's first language picks the words", () => {
+  expect(["zh-CN", "zh", "zh-Hant-TW"].map(wordsFor)).toEqual([zh, zh, zh]);
+  expect(["en-US", "ja", ""].map(wordsFor)).toEqual([en, en, en]);
+});
+
+test("errors are worded by code, or as the service put them", () => {
+  expect(describe("stale", "The terminal changed", zh)).toBe("终端内容已经变化，请重新确认");
+  expect(describe("hc", "no such terminal", zh)).toBe("Herdr 没能完成操作：no such terminal");
+  expect(describe("stale", "The terminal changed", en)).toBe("The terminal changed");
+  expect(describe("io", "disk full", zh)).toBe("disk full");
 });

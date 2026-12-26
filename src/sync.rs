@@ -220,7 +220,7 @@ async fn changed_screen(terminal: &Terminal, at: &Position) -> Option<Screen> {
     let history = if at.terminal { 200 } else { 0 };
     let text = match hc::read_screen(&terminal.address, history).await {
         Ok(text) => text,
-        Err(e) => format!("无法读取终端：{}", e.message),
+        Err(e) => format!("Cannot read the terminal: {}", e.message),
     };
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);

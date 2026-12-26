@@ -35,15 +35,15 @@ impl ApiError {
         Self { status, code, message: message.into() }
     }
 
-    fn bad_request(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
+    fn bad_request(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, code, message)
     }
 }
 
 impl From<Failure> for ApiError {
     fn from(failure: Failure) -> Self {
         if failure.code == Some(hc::EXIT_BLOCKED) {
-            return Self::new(StatusCode::CONFLICT, "blocked", "Agent 正在等待确认，请先处理确认请求");
+            return Self::new(StatusCode::CONFLICT, "blocked", "The agent is waiting for an answer. Answer it first.");
         }
         Self::new(StatusCode::BAD_GATEWAY, "hc", failure.message)
     }
@@ -92,7 +92,7 @@ async fn require_auth(State(app): Shared, request: Request, next: Next) -> Respo
     if auth::is_authorized(request.headers(), &app.token) {
         next.run(request).await
     } else {
-        ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", "请先登录").into_response()
+        ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", "Sign in first").into_response()
     }
 }
 
@@ -116,7 +116,8 @@ async fn login(State(app): Shared, headers: HeaderMap, Json(body): Json<Login>) 
     let by_token = body.token.is_some_and(|token| constant_time_eq(token.trim(), &app.token));
     if !by_token && !body.code.is_some_and(|code| app.pairing.redeem(&code)) {
         tokio::time::sleep(Duration::from_millis(500)).await;
-        return ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", "配对码或 token 无效").into_response();
+        return ApiError::new(StatusCode::UNAUTHORIZED, "bad_secret", "The pairing code or token is not valid")
+            .into_response();
     }
     let https = headers.get("x-forwarded-proto").is_some_and(|proto| proto == "https");
     ([(header::SET_COOKIE, auth::auth_cookie(&app.token, https))], Json(json!({ "ok": true }))).into_response()
@@ -144,7 +145,7 @@ async fn status(State(app): Shared) -> Json<Value> {
 fn terminal(app: &App, address: &str) -> Result<Terminal, ApiError> {
     app.terminal(address)
         .filter(|_| is_valid_address(address))
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "这个终端已经不在了"))
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "This terminal is gone"))
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
@@ -195,9 +196,10 @@ async fn bind(State(app): Shared, Json(body): Json<Bind>) -> Reply {
         None => None,
         Some(file_path) => {
             let provider = terminal.provider.as_deref().and_then(Provider::parse);
-            let provider = provider
-                .filter(|p| sessions::is_session_log(&app.home, *p, &file_path))
-                .ok_or_else(|| ApiError::bad_request("这不是该 Agent 的会话文件"))?;
+            let provider =
+                provider.filter(|p| sessions::is_session_log(&app.home, *p, &file_path)).ok_or_else(|| {
+                    ApiError::bad_request("not_a_session", "This is not one of the agent's session files")
+                })?;
             Some(SessionBinding { provider, file_path })
         }
     };
@@ -218,10 +220,10 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
     terminal(&app, &body.address)?;
     let text = body.text.trim();
     if text.is_empty() {
-        return Err(ApiError::bad_request("内容为空"));
+        return Err(ApiError::bad_request("empty", "There is nothing to send"));
     }
     if text.encode_utf16().count() > MAX_UNITS || text.contains('\0') {
-        return Err(ApiError::bad_request("内容太长，最多约 3 万字"));
+        return Err(ApiError::bad_request("too_long", "The text is too long"));
     }
     hc::send_text(&body.address, text).await?;
     Ok(Json(json!({ "ok": true })))
@@ -243,12 +245,12 @@ async fn keys(State(app): Shared, Json(body): Json<Keys>) -> Reply {
         !key.starts_with('-') && (1..=16).contains(&key.len()) && key.chars().all(|c| c.is_ascii_graphic())
     };
     if body.keys.is_empty() || body.keys.len() > 20 || !body.keys.iter().all(valid) {
-        return Err(ApiError::bad_request("按键无效"));
+        return Err(ApiError::bad_request("bad_key", "This key cannot be sent"));
     }
     if !body.expect.is_empty() {
         let screen = hc::read_screen(&body.address, 0).await?;
         if !shows_all(&screen, &body.expect) {
-            return Err(ApiError::new(StatusCode::CONFLICT, "stale", "终端内容已经变化，请重新确认"));
+            return Err(ApiError::new(StatusCode::CONFLICT, "stale", "The terminal has changed. Check it again."));
         }
     }
     hc::send_keys(&body.address, &body.keys).await?;
@@ -293,7 +295,11 @@ struct AccessChange {
 async fn change_access(State(app): Shared, Json(body): Json<AccessChange>) -> Result<Json<Value>, ApiError> {
     let url = body.tunnel_url.trim().trim_end_matches('/');
     if !url.is_empty() && !valid_public_url(url) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_url", "公网地址应类似 https://chat.example.com"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "bad_url",
+            "The address should look like https://chat.example.com",
+        ));
     }
     {
         let mut config = app.config.lock().unwrap();
