@@ -15,6 +15,13 @@ const place = ({ x, y, w: width, h }: Rect): CSSProperties => ({
   left: percent(x), top: percent(y), width: percent(width), height: percent(h),
 });
 
+const RADIUS = "0.6875rem";
+/** Without gaps only the corners of the whole sheet are round, which would cut off a pane's square edge there. */
+function cornersOf({ x, y, w: width, h }: Rect): string {
+  const [left, top, right, bottom] = [x < 0.001, y < 0.001, x + width > 0.999, y + h > 0.999];
+  return [top && left, top && right, bottom && right, bottom && left].map((round) => (round ? RADIUS : "0")).join(" ");
+}
+
 function Divider({ split, rect, box, line: drawn }: { line: boolean; split: Split; rect: Rect; box: React.RefObject<HTMLDivElement | null> }) {
   const row = split.dir === "row";
   const line: Rect = row ? { ...rect, x: rect.x + rect.w * split.ratio, w: 0 } : { ...rect, y: rect.y + rect.h * split.ratio, h: 0 };
@@ -162,7 +169,7 @@ function TabPanes({ tab, front }: { tab: Tab; front: boolean }) {
               {/* The pane in use has an edge, the others a veil. */}
               {gaps > 0 && <span className="pointer-events-none absolute inset-0 z-10 rounded-[0.6875rem] border border-line" />}
               {panes.length > 1 && !tab.zoomed && (
-                <span className={`pointer-events-none absolute inset-0 z-10 ${gaps ? "rounded-[0.6875rem]" : ""} ${active ? "border border-accent" : "bg-side/15"}`} />
+                <span style={{ borderRadius: gaps ? RADIUS : cornersOf(rect) }} className={`pointer-events-none absolute inset-0 z-10 ${active ? "border border-accent" : "bg-side/15"}`} />
               )}
               {over?.pane === pane.id && (
                 <div className={`pointer-events-none absolute z-20 rounded-[0.5625rem] border-2 border-accent bg-accent/15 ${HALVES[over.side]}`} />
