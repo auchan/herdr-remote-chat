@@ -6,6 +6,7 @@ import { w } from "../lib/i18n";
 import { type SentPicture, sendText } from "../lib/store";
 import type { Terminal } from "../lib/types";
 import { pastedPictures, upload } from "../lib/upload";
+import { PictureViewer, Thumbnail } from "./Pictures";
 import { Spinner } from "./ui";
 
 /** Without a path it is on its way, or failed. */
@@ -84,27 +85,34 @@ export function Composer({ terminal }: { terminal: Terminal }) {
       {error && <p className="px-2 pb-1.5 text-sm text-bad">{w.stopFailed(error)}</p>}
       <div className="rounded-xl border border-line bg-fill p-1.5 touch:rounded-3xl focus-within:border-faint">
         {pictures.length > 0 && (
-          <ul className="flex flex-wrap gap-2 p-1.5 touch:px-2.5">
-            {pictures.map(({ url, path, error }) => (
-              <li key={url} title={error} className="relative size-14 touch:size-16">
-                <img src={url} alt="" className={`size-full rounded-lg border object-cover ${error ? "border-bad opacity-40" : `border-line ${path ? "" : "opacity-40"}`}`} />
-                {!path && (
-                  <span className="absolute inset-0 grid place-items-center">
-                    {error ? <CircleAlert size="1rem" className="text-bad" /> : <Spinner size="1rem" label={w.sending} />}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  aria-label={w.removePicture}
-                  title={w.removePicture}
-                  onClick={() => detach(url)}
-                  className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full border border-line bg-raised text-muted after:absolute hover:text-fg touch:size-6 touch:after:-inset-2"
-                >
-                  <X size="0.75rem" />
-                </button>
-              </li>
-            ))}
-          </ul>
+          <PictureViewer address={address}>
+            <ul className="flex flex-wrap gap-2 p-1.5 touch:px-2.5">
+              {pictures.map(({ url, path, error }, i) => (
+                <li key={url} title={error} className="relative size-14 touch:size-16">
+                  <Thumbnail
+                    pictures={pictures.map((p) => ({ id: p.url, url: p.url }))}
+                    index={i}
+                    className={`size-full rounded-lg ${error ? "border-bad!" : ""}`}
+                    fit={`size-full object-cover ${path ? "" : "opacity-40"}`}
+                  />
+                  {!path && (
+                    <span className="pointer-events-none absolute inset-0 grid place-items-center">
+                      {error ? <CircleAlert size="1rem" className="text-bad" /> : <Spinner size="1rem" label={w.sending} />}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={w.removePicture}
+                    title={w.removePicture}
+                    onClick={() => detach(url)}
+                    className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full border border-line bg-raised text-muted after:absolute hover:text-fg touch:size-6 touch:after:-inset-2"
+                  >
+                    <X size="0.75rem" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </PictureViewer>
         )}
         {pictures.some((p) => p.error) && <p role="alert" className="px-2 pb-1 text-[0.8125rem] text-bad">{pictures.find((p) => p.error)!.error}</p>}
         <div className={`flex items-end gap-1.5 ${terminal.provider ? "" : "pl-2 touch:pl-2.5"}`}>

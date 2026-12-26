@@ -54,6 +54,7 @@ export const api = {
   send: (address: string, text: string, pictures: string[] = []) => post("/api/send", { address, text, pictures }),
   putPicture: (address: string, picture: Blob) => post<{ path: string }>(`/api/pictures?${new URLSearchParams({ address })}`, picture),
   keys: (address: string, keys: string[], expect: string[] = []) => post("/api/keys", { address, keys, expect }),
+  seen: (address: string, turn: number) => post("/api/seen", { address, turn }),
   interrupt: (address: string) => post("/api/interrupt", { address }),
   agents: (machine: string | null) => get<{ installed: Provider[] }>("/api/agents", machine ? { machine } : {}),
   folders: (path: string) => get<{ path: string; parent: string | null; folders: string[] }>("/api/folders", { path }),

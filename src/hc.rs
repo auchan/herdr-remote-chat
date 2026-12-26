@@ -37,6 +37,10 @@ pub struct Terminal {
     pub space: Option<String>,
     /// Checked out in `cwd`; only known on this computer.
     pub branch: Option<String>,
+    /// How often it has stopped working.
+    pub turn: u64,
+    /// No person has looked at it since its last turn, see [`seen_turn`].
+    pub unseen: bool,
     #[serde(skip)]
     pub pid: Option<u32>,
     #[serde(skip)]
@@ -80,6 +84,12 @@ fn status_rank(status: &str) -> u8 {
     }
 }
 
+/// The last turn a person looked at. Every Herdr client reads and raises this label, so that an
+/// agent seen on one of them is no longer "done" on any.
+fn seen_turn(record: &Value) -> Option<u64> {
+    record.pointer("/labels/herdr.seen")?.as_str()?.parse().ok()
+}
+
 pub fn terminal_from(record: &Value) -> Option<Terminal> {
     let text = |path: &str| record.pointer(path).and_then(Value::as_str).filter(|s| !s.trim().is_empty());
     if text("/state") != Some("live") {
@@ -99,7 +109,14 @@ pub fn terminal_from(record: &Value) -> Option<Terminal> {
         .unwrap_or(folder);
     // Codex appends the folder, which is shown separately.
     let title = title.strip_suffix(&format!(" | {folder}")).unwrap_or(title).to_string();
+    let turn = record.get("turn").and_then(Value::as_u64).unwrap_or(0);
+    let seen = seen_turn(record);
     let status = match (&provider, text("/status/state")) {
+        (Some(_), Some(state @ ("done" | "idle"))) => match seen {
+            Some(seen) if turn > seen => "done",
+            Some(_) => "idle",
+            None => state,
+        },
         (Some(_), Some(state)) => state,
         (Some(_), None) => "idle",
         (None, _) => "shell",
@@ -117,6 +134,8 @@ pub fn terminal_from(record: &Value) -> Option<Terminal> {
         title,
         cwd,
         pid: record.pointer("/foreground/pid").and_then(Value::as_u64).map(|pid| pid as u32),
+        unseen: provider.is_some() && seen.is_none_or(|seen| turn > seen),
+        turn,
         provider,
         raw_title,
     })
@@ -305,6 +324,10 @@ pub async fn read_screen(address: &str, history: u32) -> Result<String, Failure>
 
 pub async fn send_text(address: &str, text: &str) -> Result<(), Failure> {
     hc(&["send", "--", address, text], Duration::from_secs(20)).await.map(drop)
+}
+
+pub async fn mark_seen(address: &str, turn: u64) -> Result<(), Failure> {
+    hc(&["label", "--", address, &format!("herdr.seen={turn}")], QUICK).await.map(drop)
 }
 
 /// Puts a file beside the terminal, on its machine, where it stays as long as the terminal. Returns

@@ -9,6 +9,10 @@ export interface Terminal {
   statusKind?: string;
   statusMsg?: string;
   statusMs?: number;
+  /** How often it has stopped working. */
+  turn: number;
+  /** Nobody has looked since, on any device. */
+  unseen: boolean;
   title: string;
   cwd: string;
   /** Herdr's space it is in. */

@@ -8,6 +8,8 @@ export interface Picture {
   id: string;
   /** The file it was read from, if that is known. */
   name?: string;
+  /** Where it is while no log has it. */
+  url?: string;
 }
 
 const Address = createContext("");
@@ -46,7 +48,7 @@ export function Thumbnail({ pictures, index, className, fit, full }: {
   const address = useContext(Address);
   const open = useContext(Open);
   const [gone, setGone] = useState(false);
-  const { id, name } = pictures[index]!;
+  const { id, name, url } = pictures[index]!;
   return (
     <button
       type="button"
@@ -57,7 +59,7 @@ export function Thumbnail({ pictures, index, className, fit, full }: {
       className={`overflow-hidden border border-line bg-fill enabled:cursor-zoom-in enabled:hover:border-faint ${className}`}
     >
       {gone ? <Gone /> : (
-        <img src={pictureUrl(address, id, !full)} alt="" loading="lazy" decoding="async" onError={() => setGone(true)} className={fit} />
+        <img src={url ?? pictureUrl(address, id, !full)} alt="" loading="lazy" decoding="async" onError={() => setGone(true)} className={fit} />
       )}
     </button>
   );
@@ -73,7 +75,7 @@ function Viewer({ pictures, index, onMove, onClose }: { pictures: Picture[]; ind
     dialog.focus();
     return () => dialog.close();
   }, []);
-  const { id, name } = pictures[index]!;
+  const { id, name, url } = pictures[index]!;
   // Which picture was enlarged, or failed, so that the next one starts afresh.
   const [enlarged, setEnlarged] = useState("");
   const [gone, setGone] = useState("");
@@ -116,7 +118,7 @@ function Viewer({ pictures, index, onMove, onClose }: { pictures: Picture[]; ind
           {gone === id ? <Gone className="m-auto" /> : (
             <img
               key={id}
-              src={pictureUrl(address, id)}
+              src={url ?? pictureUrl(address, id)}
               alt={name ?? w.picture}
               onError={() => setGone(id)}
               onClick={() => setEnlarged(enlarged === id ? "" : id)}

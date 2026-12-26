@@ -9,6 +9,6 @@ const ICONS: Record<string, string> = { "claude-code": claude, codex, antigravit
 export function ProviderIcon({ provider, className = "size-4" }: { provider: string | null; className?: string }) {
   const icon = provider && ICONS[provider];
   return icon ?
-      <img src={icon} alt="" className={`shrink-0 ${className} ${provider === "codex" ? "rounded-[3px]" : ""}`} />
+      <img src={icon} alt="" className={`shrink-0 ${className} ${provider === "codex" ? "rounded-[0.1875rem]" : ""}`} />
     : <SquareTerminal className={`shrink-0 text-faint ${className}`} aria-hidden />;
 }

@@ -119,13 +119,21 @@ const Heading = ({ children, action }: { children: React.ReactNode; action?: Rea
   </h2>
 );
 
+/** Theme colours can be too pale under a letter, so there Herdr has one strong colour per hue. */
+const STRONG: Record<string, string> = {
+  "var(--ansi6)": "#1b8a7e", "var(--ansi3)": "#c8653a", "var(--ansi4)": "#3f74d9",
+  "var(--ansi5)": "#7461e0", "var(--ansi2)": "#2f8f55", "var(--ansi1)": "#c24f84",
+};
+
 export function SpaceMark({ space, index }: { space: Space; index: number }) {
   const color = markOf(space.color, index);
   return useLook().marks === "letter" ?
-      <span className="grid size-4 shrink-0 place-items-center rounded text-[0.625rem] leading-none font-semibold" style={{ color, background: `color-mix(in srgb, ${color} 18%, transparent)` }}>
+      <span className="grid size-[1.125rem] shrink-0 place-items-center rounded-[0.3125rem] text-[0.65625rem] leading-none font-bold text-white" style={{ background: STRONG[color] ?? color }}>
         {([...space.name][0] ?? "?").toUpperCase()}
       </span>
-    : <span className="size-[0.5625rem] shrink-0 rounded-[3px]" style={{ background: color }} />;
+    : <span className="grid w-[0.9375rem] shrink-0 place-items-center">
+        <span className="size-[0.5625rem] rounded-[0.1875rem]" style={{ background: color }} />
+      </span>;
 }
 
 const USUAL = ["main", "master"];
@@ -144,7 +152,7 @@ function SpaceRow({ space, index, selected, onClick }: { space: Space; index: nu
         className={`flex h-[1.875rem] w-full items-center gap-[0.5625rem] rounded-[0.4375rem] px-2 text-left text-[0.8125rem] hover:bg-fill touch:h-11 touch:pr-12 touch:text-[0.9375rem] ${selected ? "bg-fill-strong" : ""}`}
       >
         <SpaceMark space={space} index={index} />
-        <span className="min-w-0 truncate">{space.name}</span>
+        <span className={`min-w-0 truncate ${selected ? "" : "text-muted"}`}>{space.name}</span>
         <span className="ml-auto flex min-w-0 shrink-[2] items-center gap-1.5 text-[0.71875rem] text-faint group-hover:invisible touch:visible!">
           {branch && !USUAL.includes(branch) && <span className="truncate">{branch}</span>}
           {waiting && <StatusMark terminal={waiting} />}

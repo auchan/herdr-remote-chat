@@ -5,7 +5,7 @@ use herdr_remote_chat::access::{LogLine, read_log_line};
 use herdr_remote_chat::app::App;
 use herdr_remote_chat::auth::Pairing;
 use herdr_remote_chat::config::{Config, valid_public_url};
-use herdr_remote_chat::hc::{Applied, Snapshot, apply_event, is_valid_address, terminals_of};
+use herdr_remote_chat::hc::{Applied, Snapshot, apply_event, is_valid_address, terminal_from, terminals_of};
 use herdr_remote_chat::launch::{agent_argv, command_of, found_in};
 use herdr_remote_chat::live::{Sizing, attached, styled_lines};
 use herdr_remote_chat::pictures::Sent;
@@ -74,6 +74,25 @@ fn events_update_terminals() {
     assert_eq!(apply_event(&mut records, &json!({"method":"heartbeat"})), Applied::Nothing);
     assert_eq!(apply_event(&mut records, &event("created", "t9", json!({}))), Applied::NeedsSnapshot);
     assert_eq!(apply_event(&mut records, &event("status", "t9", json!({}))), Applied::NeedsSnapshot);
+}
+
+#[test]
+fn done_means_nobody_has_looked_yet() {
+    let status = |state: &str, turn: u64, seen: Option<&str>| {
+        let mut record = record("t1", "codex", state);
+        record["turn"] = turn.into();
+        if let Some(seen) = seen {
+            record["labels"] = json!({"herdr.seen": seen});
+        }
+        let t = terminal_from(&record).unwrap();
+        (t.status, t.unseen)
+    };
+    assert_eq!(status("done", 3, Some("3")), ("idle".into(), false));
+    assert_eq!(status("idle", 3, Some("2")), ("done".into(), true));
+    assert_eq!(status("working", 3, Some("3")), ("working".into(), false));
+    assert_eq!(status("blocked", 3, Some("2")), ("blocked".into(), true));
+    // Started elsewhere: go by what the agent says until somebody looks.
+    assert_eq!(status("done", 3, None), ("done".into(), true));
 }
 
 #[test]

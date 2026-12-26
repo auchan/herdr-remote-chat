@@ -51,7 +51,15 @@ function OutgoingView({ address, message }: { address: string; message: Outgoing
     <article className="flex flex-col items-end gap-1.5">
       {message.pictures.length > 0 && (
         <div className={`flex max-w-[85%] flex-wrap justify-end gap-2 ${message.state === "sending" ? "opacity-60" : ""}`}>
-          {message.pictures.map(({ path, url }) => <img key={path} src={url} alt="" className="h-28 max-w-full rounded-xl border border-line object-cover" />)}
+          {message.pictures.map(({ path }, i) => (
+            <Thumbnail
+              key={path}
+              pictures={message.pictures.map((p) => ({ id: p.path, url: p.url }))}
+              index={i}
+              className="h-28 max-w-full min-w-12 rounded-xl"
+              fit="h-full max-w-full object-cover"
+            />
+          ))}
         </div>
       )}
       {message.text && <div className={`${bubble} ${message.state === "sending" ? "opacity-60" : ""}`}>{message.text}</div>}
@@ -139,8 +147,8 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
           )}
           <PictureViewer address={terminal.address}>
             {turns.map((turn) => <TurnView key={turn.key} turn={turn} live={working && turn === last} />)}
+            {chat.outgoing.map((message) => <OutgoingView key={message.key} address={terminal.address} message={message} />)}
           </PictureViewer>
-          {chat.outgoing.map((message) => <OutgoingView key={message.key} address={terminal.address} message={message} />)}
           {working && !busyInSteps && (
             <div className="flex items-center gap-2 text-sm">
               <Spinner size="0.875rem" className="text-warn" />

@@ -77,6 +77,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/keys", post(keys))
         .route("/api/terminal", get(live_terminal))
         .route("/api/interrupt", post(interrupt))
+        .route("/api/seen", post(seen))
         .route("/api/agents", get(agents))
         .route("/api/folders", get(folders))
         .route("/api/terminals", post(start_terminal))
@@ -361,6 +362,23 @@ pub fn shows_all(screen: &str, expected: &[String]) -> bool {
 async fn interrupt(State(app): Shared, Json(body): Json<Target>) -> Reply {
     terminal(&app, &body.address)?;
     hc::interrupt(&body.address).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct Seen {
+    address: String,
+    /// The one that was on the screen; another may have ended since.
+    turn: u64,
+}
+
+/// A person is looking at an agent.
+async fn seen(State(app): Shared, Json(body): Json<Seen>) -> Reply {
+    let terminal = terminal(&app, &body.address)?;
+    // Only ever raised: another client may have seen more.
+    if terminal.unseen && body.turn == terminal.turn {
+        hc::mark_seen(&body.address, body.turn).await?;
+    }
     Ok(Json(json!({ "ok": true })))
 }
 

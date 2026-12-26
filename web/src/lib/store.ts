@@ -86,6 +86,7 @@ export const getState = () => state;
 function set(patch: Partial<State>) {
   state = { ...state, ...patch };
   for (const listener of listeners) listener();
+  if ("terminals" in patch || "space" in patch || "selected" in patch) look();
 }
 
 function updateChat(address: string, change: (chat: Chat) => Partial<Chat>) {
@@ -153,6 +154,24 @@ function shownAddresses(s: State): string[] {
 
 /** On screen now, not behind another tab or a zoomed pane. */
 export const useShown = (address: string) => useStore((s) => shownAddresses(s).includes(address));
+
+/** Turns told to Herdr while their agent has stayed on screen. */
+const looked = new Map<string, number>();
+
+/** What a person has in front of them stops being "done", here and in every other Herdr client.
+ *  Once per turn: then marking it unread elsewhere isn't undone by a page nobody watches. */
+function look() {
+  const looking = !document.hidden && document.hasFocus() ? shownAddresses(state) : [];
+  for (const address of looked.keys()) if (!looking.includes(address)) looked.delete(address);
+  for (const address of looking) {
+    const terminal = state.terminals?.find((t) => t.address === address);
+    if (!terminal?.provider || looked.get(address) === terminal.turn) continue;
+    looked.set(address, terminal.turn);
+    if (terminal.unseen) api.seen(address, terminal.turn).catch(() => looked.delete(address));
+  }
+}
+for (const event of ["focus", "blur"]) window.addEventListener(event, look);
+document.addEventListener("visibilitychange", look);
 
 export function showAsText(address: string) {
   if (state.asText.includes(address)) return;
