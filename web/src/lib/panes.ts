@@ -41,6 +41,11 @@ export interface Workspace {
   /** Terminals that have had their tab. One closed here isn't opened again. */
   seen: string[];
 }
+/** Where a pane is, by their ids. */
+export interface Place {
+  tab: number;
+  pane: number;
+}
 /** Where a terminal is dropped on a pane. */
 export type Side = "center" | "left" | "right" | "top" | "bottom";
 
@@ -175,6 +180,14 @@ export function reveal(space: Workspace, address: string, home: string): Workspa
   const free = [activeTab(space), ...space.tabs].find((t) => t.space === home && focusedPane(t).address === null);
   if (!free) return { ...addTab(space, address, home), seen };
   return { ...selectTab(patchTab(space, free.id, { layout: showIn(free.layout, free.focused, address) }), free.id), seen };
+}
+
+/** Shows a terminal in the empty pane it was started for, or wherever `reveal` does if that is gone or taken. */
+export function fillPane(space: Workspace, address: string, home: string, into: Place): Workspace {
+  const tab = space.tabs.find((t) => t.id === into.tab);
+  const free = tab && panesOf(tab.layout).some((p) => p.id === into.pane && p.address === null);
+  // It may have been given a tab of its own already.
+  return free ? dropOn(selectTab(space, tab.id), address, into.pane, "center") : reveal(space, address, home);
 }
 
 /** Drops a terminal on a pane of the active tab. An open one moves there; in the center, the two trade places. */

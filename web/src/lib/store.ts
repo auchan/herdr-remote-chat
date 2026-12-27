@@ -2,8 +2,8 @@ import { useSyncExternalStore } from "react";
 import { ApiError, api } from "./api";
 import { currentLook, type Look, onLook } from "./look";
 import {
-  activeTab, closeIn, closeTab, dropOn, dropTab, focusedPane, followHerdr, MAX_PANES, moveTab, ONE_TAB, openAddresses,
-  panesOf, parseWorkspace, patchTab, resizeSplit, reveal, selectSpace, selectTab, type Side, type Split, splitPane, type Tab,
+  activeTab, closeIn, closeTab, dropOn, dropTab, fillPane, focusedPane, followHerdr, MAX_PANES, moveTab, ONE_TAB, openAddresses,
+  panesOf, parseWorkspace, patchTab, type Place, resizeSplit, reveal, selectSpace, selectTab, type Side, type Split, splitPane, type Tab,
   toNewTab, type Workspace,
 } from "./panes";
 import { mergeMessages, sameMessage } from "./turns";
@@ -64,6 +64,8 @@ interface State {
   ending: { terminals: Terminal[]; hide: () => void; error?: string } | null;
   /** To open once Herdr lists it. */
   opening: string | null;
+  /** The empty pane it was started for. */
+  openingIn: Place | null;
 }
 
 const EMPTY_CHAT: Chat = { epoch: "", rev: 0, match: null, more: false, messages: [], screen: null, hadChat: false, outgoing: [] };
@@ -86,6 +88,7 @@ let state: State = {
   space: ONE_TAB,
   ending: null,
   opening: null,
+  openingIn: null,
 };
 /** As the terminal itself instead of a chat. */
 export const inTerminal = (s: State, address: string) => (s.views[address] ?? currentLook().view) === "terminal";
@@ -292,15 +295,17 @@ const showSelected = (selected: string | null) =>
 
 /** Brings the tabs in line with the terminals there are. */
 function settle() {
-  const { terminals, spaces, opening } = state;
+  const { terminals, spaces, opening, openingIn } = state;
   if (!terminals) return;
   const found = opening !== null && terminals.some((t) => t.address === opening);
-  if (found) set({ opening: null });
+  if (found) set({ opening: null, openingIn: null });
   if (!state.wide) {
     if (found) openTerminal(opening);
     return;
   }
-  const before = found ? reveal(state.space, opening, spaceOf(opening)) : state.space;
+  const before = !found ? state.space
+    : openingIn ? fillPane(state.space, opening, spaceOf(opening), openingIn)
+    : reveal(state.space, opening, spaceOf(opening));
   const space = followHerdr(before, spaces, terminals);
   if (space !== state.space) show({ space });
 }
@@ -325,8 +330,8 @@ function started(address: string) {
 }
 
 /** Opens a terminal that was just started, as soon as it is listed. */
-export function openWhenListed(address: string, agent: Provider | null) {
-  set({ opening: address, starting: agent ? { ...state.starting, [address]: agent } : state.starting });
+export function openWhenListed(address: string, agent: Provider | null, openingIn: Place | null = null) {
+  set({ opening: address, openingIn, starting: agent ? { ...state.starting, [address]: agent } : state.starting });
   // An agent that doesn't come up has left its reason in the terminal.
   if (agent) setTimeout(() => started(address), 20_000);
   settle();

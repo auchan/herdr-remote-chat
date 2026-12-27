@@ -4,7 +4,7 @@ import { markOf, tidyPath } from "./format";
 import { describe, en, locale, setLanguage, w, wordsFor, zh } from "./i18n";
 import { isTyping, sequenceOf } from "./live";
 import {
-  activeTab, addTab, arrange, closeIn, closePane, closeTab, dropOn, dropTab, followHerdr, type Layout, layoutOf, moveTab, ONE_TAB, openAddresses, panesOf,
+  activeTab, addTab, arrange, closeIn, closePane, closeTab, dropOn, dropTab, fillPane, followHerdr, type Layout, layoutOf, moveTab, ONE_TAB, openAddresses, panesOf,
   parseWorkspace, resizeSplit, reveal, selectSpace, selectTab, showIn, splitPane, toNewTab,
 } from "./panes";
 
@@ -302,4 +302,17 @@ test("a sent message is found in the log, pictures and all", () => {
   expect(sameMessage({ text: "[Image #1]" }, sent("", 1))).toBe(true);
   expect(sameMessage({ text: "" }, sent("", 1))).toBe(false);
   expect(sameMessage({ text: "[Image #1]" }, sent("[Image #1]"))).toBe(true);
+});
+
+test("what is started for an empty pane goes there", () => {
+  const first = reveal(ONE_TAB, "a", "");
+  const [layout, pane] = splitPane(activeTab(first).layout, 1, "row", null);
+  const space = { ...first, tabs: [{ ...activeTab(first), layout, focused: 1 }] };
+  const into = { tab: space.active, pane };
+  const filled = fillPane(space, "b", "", into);
+  expect(filled.tabs.map(openAddresses)).toEqual([["a", "b"]]);
+  // Listed before the answer came, so it had a tab already.
+  expect(fillPane(addTab(space, "b"), "b", "", into).tabs.map(openAddresses)).toEqual([["a", "b"]]);
+  // Taken in the meantime.
+  expect(fillPane(filled, "c", "", into).tabs.map(openAddresses)).toEqual([["a", "b"], ["c"]]);
 });

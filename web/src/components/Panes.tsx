@@ -4,9 +4,11 @@ import { projectOf } from "../lib/format";
 import { w } from "../lib/i18n";
 import { useLook } from "../lib/look";
 import { arrange, MAX_PANES, openAddresses, type Rect, type Side, type Split, type Tab } from "../lib/panes";
-import { dropTerminal, focusPane, mergeTab, openTerminal, removePane, resizePanes, useStore } from "../lib/store";
+import { dropTerminal, focusPane, mergeTab, removePane, resizePanes, useStore } from "../lib/store";
 import { StatusMark, useAgents } from "./AgentList";
 import { ChatView, PaneButtons } from "./ChatView";
+import { MenuItem } from "./Menu";
+import { Choices } from "./NewSession";
 import { ProviderIcon } from "./ProviderIcon";
 import { Button } from "./ui";
 
@@ -59,30 +61,29 @@ function Divider({ split, rect, box, line: drawn }: { line: boolean; split: Spli
   );
 }
 
-/** A pane without a terminal: pick one that isn't open yet. */
-function EmptyPane({ id }: { id: number }) {
+/** A pane without a terminal: start something in it, or show an agent that isn't open yet. */
+function EmptyPane({ tab, id }: { tab: Tab; id: number }) {
+  const space = useStore((s) => s.spaces).find((s) => s.id === tab.space);
   const open = useStore((s) => s.space).tabs.flatMap(openAddresses);
   const agents = useAgents().filter((t) => !open.includes(t.address));
   return (
     <div className="flex h-full flex-col">
-      <header className="flex h-8 shrink-0 items-center justify-end px-1.5 touch:h-12"><PaneButtons id={id} /></header>
+      <header className="group/head flex h-8 shrink-0 items-center justify-end px-1.5 touch:h-12">
+        <span className="flex opacity-0 group-hover/head:opacity-100 has-focus-visible:opacity-100 touch:opacity-100"><PaneButtons id={id} /></span>
+      </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="mx-auto mt-[12%] max-w-sm">
-          <p className="px-2.5 pb-2 text-[0.8125rem] text-faint">{agents.length ? w.chooseAgent : w.allOpen}</p>
+          {space && <Choices space={space} into={{ tab: tab.id, pane: id }} />}
+          {agents.length > 0 && <p className="px-2 pt-2 pb-1 text-[0.71875rem] font-medium text-faint">{w.showRunning}</p>}
           {agents.map((t) => (
-            <button
+            <MenuItem
               key={t.address}
-              type="button"
-              onClick={() => {
-                focusPane(id);
-                openTerminal(t.address);
-              }}
-              className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.8125rem] hover:bg-fill touch:min-h-12"
+              icon={<ProviderIcon provider={t.provider} className="size-3.5" />}
+              note={<StatusMark terminal={t} />}
+              onClick={() => dropTerminal(t.address, id, "center")}
             >
-              <ProviderIcon provider={t.provider} />
-              <span className="min-w-0 flex-1 truncate">{projectOf(t)} <span className="text-faint">· {t.title}</span></span>
-              <StatusMark terminal={t} />
-            </button>
+              {projectOf(t)} <span className="text-faint">· {t.title}</span>
+            </MenuItem>
           ))}
         </div>
       </div>
@@ -160,7 +161,7 @@ function TabPanes({ tab, front }: { tab: Tab; front: boolean }) {
           >
             <div className={`@container relative h-full overflow-hidden bg-bg ${gaps ? "rounded-[0.6875rem]" : ""}`}>
               {terminal ? <ChatView key={terminal.address} terminal={terminal} pane={pane.id} />
-              : pane.address === null ? <EmptyPane id={pane.id} />
+              : pane.address === null ? <EmptyPane tab={tab} id={pane.id} />
               : terminals === null ? <p className="grid h-full place-content-center text-sm text-faint">{w.connecting}</p>
               : <div className="grid h-full place-content-center justify-items-center gap-4 p-6 text-center text-muted">
                   <p>{w.terminalGone}</p>

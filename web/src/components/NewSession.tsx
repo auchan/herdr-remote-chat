@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { providerName } from "../lib/format";
 import { w } from "../lib/i18n";
 import { openWhenListed, useStore } from "../lib/store";
+import type { Place } from "../lib/panes";
 import type { Provider, Space } from "../lib/types";
 import { Menu, MenuItem } from "./Menu";
 import { ProviderIcon } from "./ProviderIcon";
@@ -34,28 +35,27 @@ function useInstalled(machine: string | null, ask: boolean) {
 }
 
 /** Starts one thing at a time and then shows it. */
-function useStart(done: () => void) {
+function useStart(done: () => void, into?: Place) {
   const [starting, setStarting] = useState<Provider | "terminal" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const start = async (where: Parameters<typeof api.startTerminal>[0], agent: Provider | null) => {
     setStarting(agent ?? "terminal");
     setError(null);
     try {
-      openWhenListed((await api.startTerminal(where, agent)).address, agent);
+      openWhenListed((await api.startTerminal(where, agent)).address, agent, into);
       done();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-    } finally {
       setStarting(null);
     }
   };
   return { starting, error, start };
 }
 
-/** What can be started in a space. */
-function Choices({ space, close }: { space: Space; close: () => void }) {
+/** What can be started in a space, for an empty pane or a tab of its own. */
+export function Choices({ space, into, close = () => {} }: { space: Space; into?: Place; close?: () => void }) {
   const installed = useInstalled(space.machine, true);
-  const { starting, error, start } = useStart(close);
+  const { starting, error, start } = useStart(close, into);
   const item = (agent: Provider | null) => {
     const missing = agent !== null && installed !== null && !installed.includes(agent);
     return (
