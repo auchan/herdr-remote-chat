@@ -1,4 +1,4 @@
-import { ChevronLeft, CircleX, Columns2, Ellipsis, History, Maximize2, MessageSquareText, Minimize2, Rows2, SquareTerminal, X } from "lucide-react";
+import { CircleX, Columns2, Ellipsis, History, Maximize2, MessageSquareText, Minimize2, PanelLeft, Rows2, SquareTerminal, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parseAnsi } from "../lib/ansi";
 import { ApiError, api } from "../lib/api";
@@ -107,7 +107,7 @@ function NewChat({ agent, terminal, starting }: { agent: string; terminal: Termi
 }
 
 /** One terminal, in a pane or, without one, filling a phone's screen. */
-export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number }) {
+export function ChatView({ terminal, pane, onShowList }: { terminal: Terminal; pane?: number; onShowList?: () => void }) {
   const { address } = terminal;
   const chat = useChat(address);
   const terminalView = useStore((s) => inTerminal(s, address));
@@ -159,7 +159,7 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
     <div className="@container flex h-full min-w-0 flex-col">
       {pane === undefined ?
         <header className="flex items-center gap-1 border-b border-line px-2 pt-[max(0.375rem,env(safe-area-inset-top))] pb-1.5">
-          <IconButton label={w.back} onClick={closeTerminal}><ChevronLeft size="1.375rem" /></IconButton>
+          <IconButton label={w.showList} onClick={onShowList}><PanelLeft size="1.125rem" /></IconButton>
           <div className="min-w-0 flex-1 leading-tight">
             <h1 className="truncate text-[0.9375rem] font-semibold">{terminal.title}</h1>
             <p className="flex items-center gap-1.5 text-[0.78125rem] text-muted">

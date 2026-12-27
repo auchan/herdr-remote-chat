@@ -62,7 +62,7 @@ export function App() {
       : !selected ?
         <aside className="min-h-0 flex-1">{list}</aside>
       : <Drawer list={list} current={selected}>
-          {terminal ? <ChatView terminal={terminal} />
+          {(show) => terminal ? <ChatView terminal={terminal} onShowList={show} />
           : terminals ?
             <div className="grid h-full place-content-center justify-items-center gap-4 p-6 text-center text-muted">
               <p>{w.terminalGone}</p>

@@ -17,8 +17,8 @@ function taken(target: EventTarget | null, right: boolean, box: HTMLElement) {
   return false;
 }
 
-/** On a phone: the list comes in over what is open with a swipe to the right, and leaves with one to the left. */
-export function Drawer({ list, current, children }: { list: ReactNode; current: string; children: ReactNode }) {
+/** On a phone: the list comes in over what is open with a swipe to the right or a button in there, and leaves with one to the left. */
+export function Drawer({ list, current, children }: { list: ReactNode; current: string; children: (show: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -93,7 +93,7 @@ export function Drawer({ list, current, children }: { list: ReactNode; current: 
   const moves = "duration-200 ease-out group-data-swiping/drawer:transition-none motion-reduce:transition-none";
   return (
     <div ref={box} className="group/drawer relative min-h-0 flex-1 overflow-hidden" onKeyDown={(e) => e.key === "Escape" && open && setOpen(false)}>
-      <main className="h-full bg-bg" inert={open}>{children}</main>
+      <main className="h-full bg-bg" inert={open}>{children(() => setOpen(true))}</main>
       <div
         aria-hidden
         onClick={() => setOpen(false)}
