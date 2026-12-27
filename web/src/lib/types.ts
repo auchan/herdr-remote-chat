@@ -132,4 +132,5 @@ export interface SessionSummary {
   filePath: string;
   mtimeMs: number;
   title?: string;
+  folder?: string;
 }

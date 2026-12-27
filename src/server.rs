@@ -275,15 +275,27 @@ async fn live_terminal(
     Ok(upgrade.max_message_size(4 << 20).on_upgrade(move |socket| live::serve(socket, app, address, shutdown)))
 }
 
-async fn list_sessions(State(app): Shared, Query(q): Query<Target>) -> Reply {
+#[derive(Deserialize)]
+struct Listing {
+    address: String,
+    /// Of every folder, not only the terminal's.
+    #[serde(default)]
+    all: bool,
+}
+
+async fn list_sessions(State(app): Shared, Query(q): Query<Listing>) -> Reply {
     let terminal = terminal(&app, &q.address)?;
     let Some(provider) = terminal.provider.as_deref().filter(|_| !terminal.remote).and_then(Provider::parse) else {
         return Ok(Json(json!({ "sessions": [], "current": null })));
     };
-    let (sessions, current) =
-        blocking(move || (sessions::list_sessions(&app.home, provider, 30), app.session_of(&terminal).map(|s| s.path)))
-            .await?;
-    Ok(Json(json!({ "sessions": sessions, "current": current })))
+    let by_folder = provider != Provider::Antigravity;
+    let (sessions, current) = blocking(move || {
+        let folder = (by_folder && !q.all).then_some(terminal.cwd.as_str());
+        let sessions = sessions::list_sessions(&app.home, provider, folder, 200);
+        (sessions, app.session_of(&terminal).map(|s| s.path))
+    })
+    .await?;
+    Ok(Json(json!({ "sessions": sessions, "current": current, "byFolder": by_folder })))
 }
 
 #[derive(Deserialize)]

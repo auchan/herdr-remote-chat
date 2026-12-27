@@ -61,8 +61,7 @@ pub fn find_session(home: &Path, facts: &TerminalFacts) -> Option<SessionMatch> 
             if let Some(path) = facts.pid.and_then(|pid| open_files::held_by(pid, &recent)) {
                 return found(path, MatchKind::Exact);
             }
-            let in_cwd =
-                |path: &&PathBuf| codex_cwd(path).is_some_and(|cwd| normalize_path(&cwd) == normalize_path(facts.cwd));
+            let in_cwd = |path: &&PathBuf| is_codex_in(path, facts.cwd);
             // The daemon owns the file rather than the terminal's process, but Codex puts the
             // thread name in the terminal title.
             let named = codex_ids_titled(home, facts.title);
@@ -144,6 +143,10 @@ fn codex_cwd(path: &Path) -> Option<String> {
     read_first_record(path)?.pointer("/payload/cwd").and_then(Value::as_str).map(str::to_string)
 }
 
+fn is_codex_in(path: &Path, folder: &str) -> bool {
+    codex_cwd(path).is_some_and(|cwd| normalize_path(&cwd) == normalize_path(folder))
+}
+
 /// Latest name of each thread: the index is append-only, so later lines win.
 fn codex_thread_names(home: &Path) -> HashMap<String, String> {
     fs::read_to_string(home.join(".codex/session_index.jsonl"))
@@ -173,11 +176,17 @@ pub struct SessionSummary {
     pub mtime_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
-/// Recent sessions of one provider, for choosing by hand.
-pub fn list_sessions(home: &Path, provider: Provider, max: usize) -> Vec<SessionSummary> {
+/// Recent sessions of one provider, for choosing by hand: those of one folder, or of all. Antigravity
+/// doesn't say in its logs which folder they are of.
+pub fn list_sessions(home: &Path, provider: Provider, cwd: Option<&str>, max: usize) -> Vec<SessionSummary> {
     let mut paths = match provider {
+        Provider::Claude if let Some(cwd) = cwd => {
+            jsonl_in(&home.join(".claude/projects").join(encode_claude_project_dir(cwd)))
+        }
         Provider::Claude => subdirs(&home.join(".claude/projects")).iter().flat_map(|d| jsonl_in(d)).collect(),
         Provider::Codex => codex_logs(home),
         Provider::Antigravity => subdirs(&home.join(".gemini/antigravity-cli/brain"))
@@ -187,42 +196,53 @@ pub fn list_sessions(home: &Path, provider: Provider, max: usize) -> Vec<Session
             .collect(),
     };
     sort_newest(&mut paths);
-    let paths: Vec<PathBuf> =
-        paths.into_iter().filter(|p| provider != Provider::Codex || !is_side_thread(p)).take(max).collect();
+    let wanted = |path: &PathBuf| {
+        provider != Provider::Codex || !is_side_thread(path) && cwd.is_none_or(|cwd| is_codex_in(path, cwd))
+    };
+    let paths: Vec<PathBuf> = paths.into_iter().filter(wanted).take(max).collect();
     let names = if provider == Provider::Codex { codex_thread_names(home) } else { HashMap::new() };
     paths
         .into_iter()
         .map(|path| {
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
-            let (id, title) = match provider {
-                Provider::Claude => (stem, claude_title(&path)),
+            let (id, title, folder) = match provider {
+                Provider::Claude => {
+                    let (title, folder) = claude_title(&path).unwrap_or_default();
+                    (stem, title, folder)
+                }
                 Provider::Codex => {
                     let named = names.iter().find(|(id, _)| !id.is_empty() && stem.contains(id.as_str()));
-                    named.map_or((stem.clone(), None), |(id, name)| (id.clone(), Some(name.clone())))
+                    let (id, title) = named.map_or((stem.clone(), None), |(id, name)| (id.clone(), Some(name.clone())));
+                    (id, title, codex_cwd(&path))
                 }
                 Provider::Antigravity => {
                     let id = path.ancestors().nth(3).map(file_name).unwrap_or("").to_string();
                     let title =
                         read_first_record(&path).map(|r| antigravity::user_request(str_at(&r, "content")).to_string());
-                    (id, title)
+                    (id, title, None)
                 }
             };
             let mtime_ms = fs::metadata(&path).map_or(0, |m| mtime_ms(&m));
             let title = title.map(|t| t.chars().take(80).collect::<String>().replace('\n', " "));
-            SessionSummary { provider, id, file_path: path, mtime_ms, title: title.filter(|t| !t.is_empty()) }
+            SessionSummary { provider, id, file_path: path, mtime_ms, title: title.filter(|t| !t.is_empty()), folder }
         })
         .collect()
 }
 
-fn claude_title(path: &Path) -> Option<String> {
+/// Its title and folder.
+fn claude_title(path: &Path) -> Option<(Option<String>, Option<String>)> {
     let mut file = File::open(path).ok()?;
     let size = file.metadata().ok()?.len();
     file.seek(SeekFrom::Start(size.saturating_sub(256 << 10))).ok()?;
     let mut buf = Vec::new();
     file.read_to_end(&mut buf).ok()?;
     let text = String::from_utf8_lossy(&buf);
-    let (mut custom, mut auto, mut first) = (None, None, None);
+    let (mut custom, mut auto, mut first, mut folder) = (None, None, None, None);
     for line in text.lines() {
+        if folder.is_none() && line.contains("\"cwd\":") {
+            let record = serde_json::from_str::<Value>(line).unwrap_or_default();
+            folder = record.get("cwd").and_then(Value::as_str).map(str::to_string);
+        }
         if !(line.contains("-title\"") || (first.is_none() && line.contains("\"type\":\"user\""))) {
             continue;
         }
@@ -236,7 +256,7 @@ fn claude_title(path: &Path) -> Option<String> {
             _ => {}
         }
     }
-    custom.or(auto).or(first)
+    Some((custom.or(auto).or(first), folder))
 }
 
 /// Only session logs may be opened on request; anything else would expose arbitrary files.

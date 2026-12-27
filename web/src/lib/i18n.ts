@@ -126,6 +126,10 @@ export const en = {
   matchAgain: "Match automatically again",
   loading: "Loading",
   untitled: "Untitled session",
+  noSessions: "No sessions found.",
+  sessionsOf: "Show",
+  thisFolder: "This folder",
+  allFolders: "All",
   showing: "Showing now",
 
   notSent: (message: string) => `Not sent: ${message}`,
@@ -401,6 +405,10 @@ export const zh: typeof en = {
   matchAgain: "改回自动匹配",
   loading: "正在加载",
   untitled: "未命名会话",
+  noSessions: "没有找到会话",
+  sessionsOf: "显示范围",
+  thisFolder: "当前目录",
+  allFolders: "全部",
   showing: "正在显示",
 
   notSent: (message) => `没有发送：${message}`,

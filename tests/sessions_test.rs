@@ -82,7 +82,7 @@ fn codex_helpers_are_not_the_conversation() {
     let _held = (File::open(&mine).unwrap(), File::open(&helper).unwrap());
     let found = find(std::process::id());
     assert_eq!((found.path, found.kind), (mine.clone(), MatchKind::Exact));
-    let listed: Vec<_> = list_sessions(home, Provider::Codex, 9).into_iter().map(|s| s.file_path).collect();
+    let listed: Vec<_> = list_sessions(home, Provider::Codex, None, 9).into_iter().map(|s| s.file_path).collect();
     assert_eq!(listed, [mine]);
 }
 
@@ -115,4 +115,26 @@ fn only_session_logs_can_be_bound() {
     assert!(!is_session_log(home, Provider::Claude, &secret));
     assert!(!is_session_log(home, Provider::Claude, &home.join(".claude/projects/../secret.jsonl")));
     assert!(!is_session_log(home, Provider::Codex, &log));
+}
+
+#[test]
+fn sessions_are_listed_by_folder() {
+    let home = tempdir().unwrap();
+    let home = home.path();
+    let list =
+        |provider, cwd| -> Vec<_> { list_sessions(home, provider, cwd, 9).into_iter().map(|s| s.file_path).collect() };
+    let said = r#"{"type":"user","cwd":"F:\\lab","message":{"content":"hello"}}"#;
+    let here = write(home, ".claude/projects/F--lab/a.jsonl", said, 9);
+    let first = list_sessions(home, Provider::Claude, Some(r"F:\lab"), 9).remove(0);
+    assert_eq!((first.title.as_deref(), first.folder.as_deref()), (Some("hello"), Some(r"F:\lab")));
+    let there = write(home, ".claude/projects/F--other/b.jsonl", "", 1);
+    assert_eq!(list(Provider::Claude, Some(r"F:\lab")), std::slice::from_ref(&here));
+    assert_eq!(list(Provider::Claude, None), [there, here]);
+
+    let codex = |name: &str, cwd: &str, age| {
+        write(home, &format!(".codex/sessions/{name}.jsonl"), &format!("{{\"payload\":{{\"cwd\":\"{cwd}\"}}}}\n"), age)
+    };
+    let (here, there) = (codex("a", "F:/lab", 9), codex("b", "F:/other", 1));
+    assert_eq!(list(Provider::Codex, Some("F:/lab/")), std::slice::from_ref(&here));
+    assert_eq!(list(Provider::Codex, None), [there, here]);
 }

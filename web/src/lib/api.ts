@@ -48,8 +48,8 @@ export const api = {
   logout: () => post("/api/logout"),
   history: (address: string, before: number, epoch: string) =>
     get<{ messages: Message[]; more: boolean }>("/api/history", { address, before: String(before), epoch }),
-  sessions: (address: string) =>
-    get<{ sessions: SessionSummary[]; current: string | null }>("/api/sessions", { address }),
+  sessions: (address: string, all: boolean) =>
+    get<{ sessions: SessionSummary[]; current: string | null; byFolder?: boolean }>("/api/sessions", { address, all: String(all) }),
   bind: (address: string, filePath: string | null) => post("/api/bind", { address, filePath }),
   send: (address: string, text: string, pictures: string[] = []) => post("/api/send", { address, text, pictures }),
   putPicture: (address: string, picture: Blob) => post<{ path: string }>(`/api/pictures?${new URLSearchParams({ address })}`, picture),
