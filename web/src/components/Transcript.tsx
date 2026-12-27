@@ -1,6 +1,6 @@
 import { ArrowDown, CircleAlert } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { clock } from "../lib/format";
+import { clock, isAnswering } from "../lib/format";
 import { w } from "../lib/i18n";
 import { useLanguage } from "../lib/look";
 import { type Chat, dismiss, loadEarlier, type Outgoing, sendText, setTerminalView } from "../lib/store";
@@ -143,7 +143,7 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
   const last = turns.at(-1);
   const end = last?.role === "assistant" ? last.blocks.at(-1) : undefined;
   // That step's own line shows it then, and one is enough.
-  const stepRuns = end?.type === "steps" && end.steps.some((s) => s.type === "tool" && s.tool.output === undefined);
+  const stepRuns = isAnswering(terminal) && end?.type === "steps" && end.steps.some((s) => s.type === "tool" && s.tool.output === undefined);
   return (
     <div className="relative min-h-0 flex-1">
       <div
@@ -165,7 +165,7 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
             </div>
           )}
           <PictureViewer address={terminal.address}>
-            {turns.map((turn) => <TurnView key={turn.key} turn={turn} live={working && turn === last} />)}
+            {turns.map((turn) => <TurnView key={turn.key} turn={turn} live={isAnswering(terminal) && turn === last} />)}
             {chat.outgoing.map((message) => <OutgoingView key={message.key} address={terminal.address} message={message} />)}
           </PictureViewer>
           {working && !stepRuns && <Working text={terminal.statusMsg || w.working} betweenSteps={end?.type === "steps"} />}

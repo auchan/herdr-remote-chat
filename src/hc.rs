@@ -41,6 +41,8 @@ pub struct Terminal {
     pub busy: bool,
     /// How often it has stopped working.
     pub turn: u64,
+    /// It counts as working only for what it left running, and is free for the next message.
+    pub background: bool,
     /// No person has looked at it since its last turn, see [`seen_turn`].
     pub unseen: bool,
     #[serde(skip)]
@@ -125,6 +127,20 @@ fn seen_turn(record: &Value) -> Option<u64> {
     record.pointer("/labels/herdr.seen")?.as_str()?.parse().ok()
 }
 
+/// Claude Code's "1 shell still running", once its turn is over.
+fn is_left_running(message: &str) -> bool {
+    let what = message.strip_suffix(" still running").unwrap_or("");
+    what.starts_with(|c: char| c.is_ascii_digit())
+        && what.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | ',' | '·'))
+}
+
+impl Terminal {
+    /// It answers or asks something, so a menu can't be opened now.
+    pub fn is_busy(&self) -> bool {
+        self.status == "blocked" || (self.status == "working" && !self.background)
+    }
+}
+
 pub fn terminal_from(record: &Value) -> Option<Terminal> {
     let text = |path: &str| record.pointer(path).and_then(Value::as_str).filter(|s| !s.trim().is_empty());
     if text("/state") != Some("live") {
@@ -159,7 +175,9 @@ pub fn terminal_from(record: &Value) -> Option<Terminal> {
         (Some(_), None) => "idle",
         (None, _) => "shell",
     };
+    let background = status == "working" && text("/status/msg").is_some_and(is_left_running);
     Some(Terminal {
+        background,
         space: text("/labels/herdr.space")
             .map(|id| spaces::qualify(id, address.split_once('/').map_or("", |(machine, _)| machine))),
         branch: None,

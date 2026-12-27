@@ -1,7 +1,7 @@
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Shield, ShieldAlert } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { compact } from "../lib/format";
+import { compact, isAnswering } from "../lib/format";
 import { w } from "../lib/i18n";
 import type { Choice, Controls, Terminal } from "../lib/types";
 import { Menu, MenuItem } from "./Menu";
@@ -97,7 +97,7 @@ function Option({ name, about, on, ...props }: React.ComponentProps<"button"> & 
 export function ModeMenu(props: Props) {
   const { terminal, now } = props;
   const { busy, error, change, reset } = useChange(props);
-  const working = terminal.status === "working";
+  const working = isAnswering(terminal);
   if (!now.mode) return null;
   const full = now.mode === "full";
   const words = w.agentModes[terminal.provider!] ?? {};
@@ -177,7 +177,7 @@ function Choices({ of, props, back, close }: { of: "model" | "effort"; props: Pr
             name={of === "effort" ? effortName(name) : name}
             about={about}
             on={on}
-            disabled={busy || terminal.status === "working"}
+            disabled={busy || isAnswering(terminal)}
             onClick={() => (on ? close() : void change(of, name, close))}
           />
         );
@@ -190,7 +190,7 @@ function Choices({ of, props, back, close }: { of: "model" | "effort"; props: Pr
 function ModelPanel({ props, close }: { props: Props; close: () => void }) {
   const [of, setOf] = useState<"model" | "effort" | null>(null);
   const { now, terminal } = props;
-  const working = terminal.status === "working";
+  const working = isAnswering(terminal);
   if (of) return <Choices key={of} of={of} props={props} back={() => setOf(null)} close={close} />;
   const row = (what: "model" | "effort", value: string | null) => (
     <MenuItem
@@ -248,7 +248,7 @@ export function ContextMenu({ terminal, now, learn }: Props) {
   if (used === null && percent === null) return null;
   const ask = async () => {
     // Only its own /context tells, and that needs it to be free.
-    if (window !== null || asking || terminal.status === "working") return;
+    if (window !== null || asking || isAnswering(terminal)) return;
     setAsking(true);
     await api.contextWindow(terminal.address).then(learn, () => {});
     setAsking(false);

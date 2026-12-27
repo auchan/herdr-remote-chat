@@ -8,6 +8,9 @@ export const providerName = (provider: string | null) =>
   : provider === "pi" ? "Pi"
   : (provider ?? w.terminal);
 
+/** Not when it only left something running. */
+export const isAnswering = (t: Terminal) => t.status === "working" && !t.background;
+
 export const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
 /** Machine for remote terminals, otherwise the folder it works in. */

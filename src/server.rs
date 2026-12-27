@@ -354,7 +354,7 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
     // A menu left open takes the message for its keys. While a person is asked something, `hc` refuses.
     let provider = terminal.provider.as_deref().and_then(Provider::parse);
     if let Some(provider) = provider
-        && !["working", "blocked"].contains(&terminal.status.as_str())
+        && !terminal.is_busy()
     {
         Hand { provider, address: &body.address }.leave().await;
     }
@@ -503,7 +503,7 @@ async fn controls_of(State(app): Shared, Query(q): Query<Target>) -> Result<Json
 
 /// Menus only open while an agent waits for a message.
 fn free(app: &App, address: &str) -> Result<(), ApiError> {
-    if ["working", "blocked"].contains(&terminal(app, address)?.status.as_ref()) {
+    if terminal(app, address)?.is_busy() {
         return Err(ApiError::new(StatusCode::CONFLICT, "busy", "The agent is busy. Try again when it is done."));
     }
     Ok(())

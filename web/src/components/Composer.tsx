@@ -1,7 +1,7 @@
 import { ArrowUp, CircleAlert, FileText, Plus, Square, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { providerName } from "../lib/format";
+import { isAnswering, providerName } from "../lib/format";
 import { w } from "../lib/i18n";
 import { type SentPicture, sendText } from "../lib/store";
 import type { Terminal } from "../lib/types";
@@ -33,7 +33,7 @@ export function Composer({ terminal, starting = false }: { terminal: Terminal; s
   const [pictures, setPictures] = useState(() => attachments.get(address) ?? []);
   const picker = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
-  const working = terminal.status === "working";
+  const working = isAnswering(terminal);
   const [now, learn] = useControls(terminal, starting);
 
   const change = (value: string) => {

@@ -580,3 +580,16 @@ fn pi_is_read_from_its_foot_and_lists() {
     let models: Vec<_> = pi_models_in(table).into_iter().map(|c| (c.name, c.about)).collect();
     assert_eq!(models, [("deepseek/deepseek-v4-flash".to_string(), "1M".to_string())]);
 }
+
+#[test]
+fn an_agent_that_left_something_running_is_free() {
+    use herdr_remote_chat::hc::terminal_from;
+    let busy = |state: &str, msg: &str| {
+        let mut record = record("t1", "claude-code", state);
+        record["status"]["msg"] = json!(msg);
+        terminal_from(&record).unwrap().is_busy()
+    };
+    assert!(!busy("working", "1 shell still running") && !busy("working", "2 shells, 1 agent still running"));
+    assert!(busy("working", "Running npm test") && busy("working", "Checking 3/4: is it still running"));
+    assert!(busy("blocked", "1 shell still running") && !busy("idle", ""));
+}

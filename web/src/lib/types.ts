@@ -13,6 +13,8 @@ export interface Terminal {
   busy: boolean;
   /** How often it has stopped working. */
   turn: number;
+  /** It counts as working only for what it left running, and is free for the next message. */
+  background?: boolean;
   /** Nobody has looked since, on any device. */
   unseen: boolean;
   title: string;
