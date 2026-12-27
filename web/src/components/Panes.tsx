@@ -71,8 +71,8 @@ function EmptyPane({ tab, id }: { tab: Tab; id: number }) {
       <header className="group/head flex h-8 shrink-0 items-center justify-end px-1.5 touch:h-12">
         <span className="flex opacity-0 group-hover/head:opacity-100 has-focus-visible:opacity-100 touch:opacity-100"><PaneButtons id={id} /></span>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        <div className="mx-auto mt-[12%] max-w-sm">
+      <div className="flex min-h-0 flex-1 overflow-y-auto p-4 pb-12">
+        <div className="m-auto min-w-40 max-w-[min(100%,24rem)]">
           {space && <Choices space={space} into={{ tab: tab.id, pane: id }} />}
           {agents.length > 0 && <p className="px-2 pt-2 pb-1 text-[0.71875rem] font-medium text-faint">{w.showRunning}</p>}
           {agents.map((t) => (
