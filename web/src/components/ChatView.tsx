@@ -187,9 +187,9 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
             {blocked ?
               <span className="flex h-[1.125rem] items-center rounded-full bg-blocked/10 px-2 text-[0.65625rem] font-semibold text-blocked">{w.needsYou}</span>
-            : <StatusMark terminal={terminal} />}
-            {/* As in Herdr, on the pane under the pointer. */}
-            <span className="flex opacity-0 not-group-hover/pane:not-focus-within:w-0 group-hover/pane:opacity-100 focus-within:opacity-100 touch:w-auto! touch:opacity-100">
+            : terminal.status !== "idle" && <StatusMark terminal={terminal} />}
+            {/* As in Herdr, while the pointer is on this row. */}
+            <span className="flex opacity-0 not-group-hover/head:not-has-focus-visible:w-0 group-hover/head:opacity-100 has-focus-visible:opacity-100 touch:w-auto! touch:opacity-100">
               {tools}
               <PaneButtons id={pane} />
             </span>
