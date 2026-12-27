@@ -121,7 +121,7 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
   const loading = !chat.epoch;
   const hasSession = chat.match !== null;
   // Without a session log, the screen is all there is to show.
-  const fresh = !terminal.remote && (starting !== undefined || isNew(chat));
+  const fresh = starting !== undefined || isNew(chat);
   const showScreen = terminalView || !agent || (!loading && !hasSession && !fresh);
   const nothing = !chat.messages.length && !chat.outgoing.length && terminal.status !== "working";
   const blocked = terminal.status === "blocked";
@@ -144,7 +144,7 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
   const size = pane === undefined ? "1.125rem" : "0.875rem";
   const tools = (
     <>
-      {terminal.provider && !terminal.remote && (
+      {terminal.provider && (
         <ToolButton label={w.chooseSession} onClick={() => setPicking(true)}><History size={size} /></ToolButton>
       )}
       {(hasSession || fresh) && (
@@ -203,7 +203,7 @@ export function ChatView({ terminal, pane }: { terminal: Terminal; pane?: number
       )}
       {!loading && !hasSession && !fresh && !terminalView && terminal.provider && (
         <p className="border-b border-line bg-fill px-4 py-2 text-[0.8125rem] text-muted @xl:px-6">
-          {terminal.remote ? w.remoteScreen : w.noSession}
+          {w.noSession}
         </p>
       )}
 

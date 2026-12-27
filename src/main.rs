@@ -2,7 +2,7 @@ use herdr_remote_chat::app::App;
 use herdr_remote_chat::auth::load_or_create_token;
 use herdr_remote_chat::config::{AccessMode, Config};
 use herdr_remote_chat::runtime::{self, DEFAULT_PORT, Hold, Runtime};
-use herdr_remote_chat::{hc, server};
+use herdr_remote_chat::{hc, remote, server};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
@@ -48,6 +48,8 @@ async fn run() -> Result<(), String> {
         println!("[herdr-remote-chat] already running {url}");
         return Ok(());
     };
+    // Copies from an earlier run.
+    let _ = std::fs::remove_dir_all(remote::folder(&data_dir));
     let token = load_or_create_token(&data_dir).map_err(|e| format!("cannot store the token: {e}"))?;
     let config = Config::load(&data_dir);
 

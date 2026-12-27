@@ -39,6 +39,20 @@ pub fn id_of(log: &str, record: u64, n: usize) -> String {
 }
 
 pub fn load(provider: Provider, log: &Path, id: &str) -> Option<Vec<u8>> {
+    match find(provider, log, id)? {
+        Stored::Here(data) => Some(data),
+        Stored::File(path) => read_beside(log, &path),
+    }
+}
+
+pub enum Stored {
+    /// In the log itself.
+    Here(Vec<u8>),
+    /// In a file, as the log says.
+    File(PathBuf),
+}
+
+pub fn find(provider: Provider, log: &Path, id: &str) -> Option<Stored> {
     let (record, n) = id.strip_prefix(&log_key(log))?.strip_prefix('-')?.split_once('-')?;
     let mut file = File::open(log).ok()?;
     file.seek(SeekFrom::Start(record.parse().ok()?)).ok()?;
@@ -56,8 +70,8 @@ pub fn load(provider: Provider, log: &Path, id: &str) -> Option<Vec<u8>> {
         return None;
     }
     match pictures.swap_remove(n) {
-        Picture::Base64(data) => STANDARD.decode(data).ok(),
-        Picture::File(path) => read_beside(log, &path),
+        Picture::Base64(data) => STANDARD.decode(data).ok().map(Stored::Here),
+        Picture::File(path) => Some(Stored::File(path)),
         Picture::Elsewhere => None,
     }
 }

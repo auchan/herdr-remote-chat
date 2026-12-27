@@ -7,6 +7,7 @@ use crate::app::App;
 use crate::hc::{self, Terminal};
 use crate::live;
 use crate::parsers::{ChatMessage, Provider, SessionReader};
+use crate::remote::{self, Found};
 use crate::sessions::{MatchKind, SessionMatch};
 use crate::spaces::Space;
 use serde::{Deserialize, Serialize};
@@ -185,6 +186,11 @@ async fn chat_since(app: &Arc<App>, terminal: &Terminal, at: &View) -> (Option<C
     let (app, terminal) = (app.clone(), terminal.clone());
     let (epoch, rev) = (at.epoch.clone(), at.rev);
     tokio::task::spawn_blocking(move || {
+        remote::follow(&app, &terminal);
+        if terminal.remote && terminal.provider.is_some() && app.remote.found(&terminal.address) == Found::Pending {
+            // Not known yet, which the page shows until it hears more.
+            return (None, true);
+        }
         let session = app.session_of(&terminal);
         let opened = session.and_then(|s| app.reader(&s).ok().map(|reader| (s, reader)));
         let Some((session, reader)) = opened else {

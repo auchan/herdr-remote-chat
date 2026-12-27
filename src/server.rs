@@ -5,7 +5,9 @@ use crate::controls::{self, Choice, Hand, Settings, Trouble};
 use crate::hc::{self, Terminal, is_valid_address};
 use crate::live::Pasted;
 use crate::parsers::Provider;
+use crate::pictures::Stored;
 use crate::process::Failure;
+use crate::remote::{self, Found};
 use crate::sessions::{self, SessionBinding};
 use crate::sync::{self, HOLD, Position};
 use crate::{access, assets, launch, live, pictures, spaces};
@@ -200,9 +202,21 @@ async fn picture(State(app): Shared, Query(q): Query<PictureQuery>) -> Result<Re
 
     let terminal = terminal(&app, &q.address)?;
     let _turn = if q.small { SHRINKING.acquire().await.ok() } else { None };
+    // One that lies in a file on another machine.
+    let mut fetched = None;
+    if let Found::Log(session, log) = app.remote.found(&q.address) {
+        let id = q.id.clone();
+        let stored = blocking(move || pictures::find(session.provider, &session.path, &id)).await?;
+        if let Some(Stored::File(path)) = stored {
+            fetched = remote::file_beside(machine_of(&q.address), &log, &path).await;
+        }
+    }
     let found = blocking(move || {
-        let session = app.session_of(&terminal)?;
-        let data = pictures::load(session.provider, &session.path, &q.id)?;
+        let load = || {
+            let session = app.session_of(&terminal)?;
+            pictures::load(session.provider, &session.path, &q.id)
+        };
+        let data = fetched.or_else(load)?;
         let data = if q.small { pictures::thumbnail(data) } else { data };
         Some((pictures::mime_of(&data)?, data))
     });
@@ -285,10 +299,17 @@ struct Listing {
 
 async fn list_sessions(State(app): Shared, Query(q): Query<Listing>) -> Reply {
     let terminal = terminal(&app, &q.address)?;
-    let Some(provider) = terminal.provider.as_deref().filter(|_| !terminal.remote).and_then(Provider::parse) else {
+    let Some(provider) = terminal.provider.as_deref().and_then(Provider::parse) else {
         return Ok(Json(json!({ "sessions": [], "current": null })));
     };
     let by_folder = provider != Provider::Antigravity;
+    if terminal.remote {
+        let folder = (by_folder && !q.all).then_some(terminal.cwd);
+        let scratch = remote::folder(&app.data_dir);
+        let sessions = remote::list_sessions(machine_of(&q.address), provider, folder, &scratch).await?;
+        let current = if let Found::Log(_, log) = app.remote.found(&q.address) { Some(log) } else { None };
+        return Ok(Json(json!({ "sessions": sessions, "current": current, "byFolder": by_folder })));
+    }
     let (sessions, current) = blocking(move || {
         let folder = (by_folder && !q.all).then_some(terminal.cwd.as_str());
         let sessions = sessions::list_sessions(&app.home, provider, folder, 200);
@@ -312,10 +333,13 @@ async fn bind(State(app): Shared, Json(body): Json<Bind>) -> Reply {
         None => None,
         Some(file_path) => {
             let provider = terminal.provider.as_deref().and_then(Provider::parse);
-            let provider =
-                provider.filter(|p| sessions::is_session_log(&app.home, *p, &file_path)).ok_or_else(|| {
-                    ApiError::bad_request("not_a_session", "This is not one of the agent's session files")
-                })?;
+            let is_log = |p| match file_path.to_str() {
+                Some(path) if terminal.remote => remote::is_session_log(p, path),
+                _ => sessions::is_session_log(&app.home, p, &file_path),
+            };
+            let provider = provider.filter(|p| is_log(*p)).ok_or_else(|| {
+                ApiError::bad_request("not_a_session", "This is not one of the agent's session files")
+            })?;
             Some(SessionBinding { provider, file_path })
         }
     };
@@ -535,7 +559,7 @@ async fn choices(State(app): Shared, Query(q): Query<Choices>) -> Result<Json<Ve
 
     let (terminal, provider) = agent(&app, &q.address)?;
     let model = settings_of(&app, terminal, provider).await?.model.unwrap_or_default();
-    let machine = q.address.split_once('/').map_or("", |(machine, _)| machine);
+    let machine = machine_of(&q.address);
     let of_model = q.of == "model";
     let key = format!("{machine}/{provider:?}/{}", if of_model { "" } else { &model });
     let known = || app.choices.lock().unwrap().get(&key).filter(|(at, _)| at.elapsed() < FRESH).map(|c| c.1.clone());
@@ -610,6 +634,11 @@ async fn learn_window(State(app): Shared, Json(body): Json<Target>) -> Result<Js
 #[derive(Deserialize)]
 struct Machine {
     machine: Option<String>,
+}
+
+/// Empty for this one.
+fn machine_of(address: &str) -> &str {
+    address.split_once('/').map_or("", |(machine, _)| machine)
 }
 
 /// The name goes on a command line.

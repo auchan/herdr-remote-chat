@@ -36,7 +36,12 @@ impl From<String> for Failure {
     }
 }
 
-pub async fn run(mut cmd: Command, timeout: Duration) -> Result<String, Failure> {
+pub async fn run(cmd: Command, timeout: Duration) -> Result<String, Failure> {
+    Ok(String::from_utf8_lossy(&run_bytes(cmd, timeout).await?).into_owned())
+}
+
+/// What it printed, as it is.
+pub async fn run_bytes(mut cmd: Command, timeout: Duration) -> Result<Vec<u8>, Failure> {
     let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -50,13 +55,17 @@ pub async fn run(mut cmd: Command, timeout: Duration) -> Result<String, Failure>
     })
     .await;
 
+    if let Ok(Ok(status)) = &finished
+        && status.success()
+    {
+        return Ok(out);
+    }
     let (out, err) = (String::from_utf8_lossy(&out), String::from_utf8_lossy(&err));
     let said = [err.trim(), out.trim()].into_iter().find(|s| !s.is_empty()).unwrap_or("");
     match finished {
         // What it printed so far usually says what it is waiting for.
         Err(_) => Err(format!("not finished within {} seconds. {said}", timeout.as_secs()).into()),
         Ok(Err(e)) => Err(format!("the program failed: {e}").into()),
-        Ok(Ok(status)) if status.success() => Ok(out.into_owned()),
         Ok(Ok(status)) => Err(Failure {
             code: status.code(),
             message: if said.is_empty() { format!("the program ended ({status})") } else { said.to_string() },

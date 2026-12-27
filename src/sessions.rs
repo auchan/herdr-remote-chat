@@ -120,9 +120,13 @@ fn antigravity_log(home: &Path, id: &str) -> PathBuf {
 }
 
 fn pi_folder(home: &Path, cwd: &str) -> PathBuf {
+    home.join(".pi/agent/sessions").join(encode_pi_dir(cwd))
+}
+
+pub fn encode_pi_dir(cwd: &str) -> String {
     let cwd = cwd.trim_end_matches(['/', '\\']);
     let name = cwd.strip_prefix(['/', '\\']).unwrap_or(cwd).replace(['/', '\\', ':'], "-");
-    home.join(".pi/agent/sessions").join(format!("--{name}--"))
+    format!("--{name}--")
 }
 
 /// "π - name - folder"

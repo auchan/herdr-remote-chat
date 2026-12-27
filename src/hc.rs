@@ -455,9 +455,15 @@ pub async fn start(argv: &[String], machine: Option<&str>, folder: &str, space: 
 
 /// Runs a command to its end, without a terminal.
 pub async fn exec(argv: &[String], machine: Option<&str>, timeout: Duration) -> Result<String, Failure> {
+    Ok(String::from_utf8_lossy(&exec_bytes(argv, machine, timeout).await?).into_owned())
+}
+
+pub async fn exec_bytes(argv: &[String], machine: Option<&str>, timeout: Duration) -> Result<Vec<u8>, Failure> {
     let mut args = vec!["exec"];
     args.extend(machine.iter().flat_map(|m| ["--on", m]));
     args.push("--");
     args.extend(argv.iter().map(String::as_str));
-    hc(&args, timeout).await
+    let mut cmd = command();
+    cmd.args(args);
+    process::run_bytes(cmd, timeout).await
 }

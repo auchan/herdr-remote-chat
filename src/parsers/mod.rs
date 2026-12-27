@@ -23,7 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Tail windows tried in turn until enough messages are found. Logs with inlined images can
 /// hold only a handful of messages per megabyte.
 const TAIL_WINDOWS: [u64; 3] = [1 << 20, 4 << 20, 16 << 20];
-const ENOUGH_MESSAGES: usize = 80;
+pub const ENOUGH_MESSAGES: usize = 80;
 const MAX_MESSAGES: usize = 400;
 /// Appended data larger than this is cheaper to handle by re-reading the tail.
 const MAX_APPEND: u64 = 16 << 20;

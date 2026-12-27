@@ -4,6 +4,7 @@ use crate::config::{Config, write_private};
 use crate::controls::{self, Choice, Settings};
 use crate::hc::{Snapshot, Terminal};
 use crate::parsers::{Provider, SessionReader};
+use crate::remote::{Followers, Found};
 use crate::sessions::{self, MatchKind, SessionBinding, SessionMatch, TerminalFacts};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,8 @@ pub struct App {
     /// Working an agent's menus takes several steps that nobody else may come between.
     hands: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub choices: Mutex<HashMap<String, (Instant, Vec<Choice>)>>,
+    /// Conversations on other machines.
+    pub remote: Followers,
     /// Context windows by model, as the agents gave them.
     windows: Mutex<HashMap<String, u64>>,
 }
@@ -70,6 +73,7 @@ impl App {
             readers: Mutex::default(),
             hands: Mutex::default(),
             choices: Mutex::default(),
+            remote: Followers::default(),
             windows: Mutex::new(read_json(&data_dir.join("windows.json"))),
         })
     }
@@ -85,16 +89,25 @@ impl App {
             None => bindings.remove(address),
         };
         self.matches.lock().unwrap().remove(address);
+        self.remote.wake(address);
         write_private(&self.data_dir.join("bindings.json"), &serde_json::to_vec_pretty(&*bindings)?)
+    }
+
+    /// The session chosen by hand.
+    pub fn binding(&self, address: &str) -> Option<SessionBinding> {
+        self.bindings.lock().unwrap().get(address).cloned()
     }
 
     /// Does file and process lookups: call from a blocking thread.
     pub fn session_of(&self, terminal: &Terminal) -> Option<SessionMatch> {
         const FRESH: Duration = Duration::from_secs(5);
 
-        // Session logs of other machines are out of reach.
-        let provider = terminal.provider.as_deref().filter(|_| !terminal.remote).and_then(Provider::parse)?;
-        let manual = self.bindings.lock().unwrap().get(&terminal.address).cloned();
+        let provider = terminal.provider.as_deref().and_then(Provider::parse)?;
+        if terminal.remote {
+            let found = self.remote.found(&terminal.address);
+            return if let Found::Log(session, _) = found { Some(session) } else { None };
+        }
+        let manual = self.binding(&terminal.address);
         if let Some(b) = manual.filter(|b| b.provider == provider && b.file_path.is_file()) {
             return Some(SessionMatch { provider, path: b.file_path, kind: MatchKind::Manual });
         }
@@ -122,7 +135,10 @@ impl App {
 
     /// Without a session: whether that is because nothing was said yet. Blocking.
     pub fn is_new(&self, terminal: &Terminal) -> bool {
-        let provider = terminal.provider.as_deref().filter(|_| !terminal.remote).and_then(Provider::parse);
+        if terminal.remote {
+            return self.remote.found(&terminal.address) == Found::New;
+        }
+        let provider = terminal.provider.as_deref().and_then(Provider::parse);
         provider.is_some_and(|provider| {
             let facts = TerminalFacts {
                 provider,
