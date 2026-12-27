@@ -1,7 +1,7 @@
 //! Pictures in session logs. Messages carry only their ids; a picture is read from its record
 //! when a page asks for it.
 
-use crate::parsers::{Provider, antigravity, claude, codex};
+use crate::parsers::{Provider, antigravity, claude, codex, pi};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use image::codecs::jpeg::JpegEncoder;
@@ -49,6 +49,7 @@ pub fn load(provider: Provider, log: &Path, id: &str) -> Option<Vec<u8>> {
         Provider::Claude => claude::pictures(&record),
         Provider::Codex => codex::pictures(&record),
         Provider::Antigravity => antigravity::pictures(&record),
+        Provider::Pi => pi::pictures(&record),
     };
     let n: usize = n.parse().ok()?;
     if n >= pictures.len() {

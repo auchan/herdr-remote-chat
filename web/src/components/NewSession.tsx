@@ -10,7 +10,7 @@ import { Menu, MenuItem } from "./Menu";
 import { ProviderIcon } from "./ProviderIcon";
 import { Button, Sheet, Spinner } from "./ui";
 
-const AGENTS: Provider[] = ["claude-code", "codex", "antigravity"];
+const AGENTS: Provider[] = ["claude-code", "codex", "antigravity", "pi"];
 
 /** By machine, from the last time a menu was open; "" is the computer itself. */
 const known = new Map<string, Provider[]>();

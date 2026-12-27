@@ -363,7 +363,10 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
     // the agent asks something, herdr-core refuses it.
     let swallows = provider == Some(Provider::Codex) && text.len() > 100;
     const PAUSE: Duration = Duration::from_secs(3);
-    if !body.pictures.is_empty() {
+    // Pi leaves a path as it is, and opens the picture itself.
+    if provider == Some(Provider::Pi) {
+        text = with_paths(&text, &body.pictures);
+    } else if !body.pictures.is_empty() {
         if terminal.status == "blocked" {
             return Err(Failure { code: Some(hc::EXIT_BLOCKED), message: String::new() }.into());
         }
@@ -387,7 +390,7 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
             }
             Pasted::Unsupported => {}
         }
-        text = [&[text], &body.pictures[..]].concat().join("\n").trim().to_string();
+        text = with_paths(&text, &body.pictures);
     }
     drop(typing);
     let began = hc::send_text(&body.address, &text).await?;
@@ -399,6 +402,10 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
         let _ = hc::send_text(&body.address, " ").await;
     }
     Ok(Json(json!({ "ok": true })))
+}
+
+fn with_paths(text: &str, pictures: &[String]) -> String {
+    [&[text.to_string()], pictures].concat().join("\n").trim().to_string()
 }
 
 #[derive(Deserialize)]
@@ -557,7 +564,8 @@ struct Control {
 
 async fn set_control(State(app): Shared, Json(body): Json<Control>) -> Result<Json<Settings>, ApiError> {
     let (terminal, provider) = agent(&app, &body.address)?;
-    if !["model", "effort", "mode"].contains(&body.set.as_str()) {
+    // It may become part of a command.
+    if !["model", "effort", "mode"].contains(&body.set.as_str()) || body.to.contains(char::is_control) {
         return Err(ApiError::bad_request("bad_control", "There is no such setting"));
     }
     // A page that goes away must not leave a menu open.
@@ -575,7 +583,7 @@ async fn set_control(State(app): Shared, Json(body): Json<Control>) -> Result<Js
                 "effort" => &now.effort,
                 _ => &now.mode,
             };
-            if value.as_deref().is_some_and(|v| controls::same(v, &body.to)) {
+            if value.as_deref().is_some_and(|v| controls::confirms(v, &body.to)) {
                 return Ok(Json(now));
             }
             if started.elapsed() > Duration::from_secs(4) {

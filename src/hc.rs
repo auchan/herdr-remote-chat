@@ -47,6 +47,8 @@ pub struct Terminal {
     pub pid: Option<u32>,
     #[serde(skip)]
     pub raw_title: String,
+    #[serde(skip)]
+    pub created_ms: Option<u64>,
 }
 
 /// Another computer added to Herdr, whether or not anything runs there.
@@ -141,7 +143,10 @@ pub fn terminal_from(record: &Value) -> Option<Terminal> {
         .or(program.filter(|_| provider.is_none()))
         .unwrap_or(folder);
     // Codex appends the folder, which is shown separately.
-    let title = title.strip_suffix(&format!(" | {folder}")).unwrap_or(title).to_string();
+    let title = title.strip_suffix(&format!(" | {folder}")).unwrap_or(title);
+    // Pi: "π - name - folder", or without a name.
+    let title = title.strip_prefix("π - ").map_or(title, |t| t.strip_suffix(&format!(" - {folder}")).unwrap_or(t));
+    let title = title.to_string();
     let turn = record.get("turn").and_then(Value::as_u64).unwrap_or(0);
     let seen = seen_turn(record);
     let status = match (&provider, text("/status/state")) {
@@ -172,6 +177,7 @@ pub fn terminal_from(record: &Value) -> Option<Terminal> {
         turn,
         provider,
         raw_title,
+        created_ms: record.get("created_ms").and_then(Value::as_u64),
     })
 }
 

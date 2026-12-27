@@ -1,4 +1,4 @@
-export type Provider = "claude-code" | "codex" | "antigravity";
+export type Provider = "claude-code" | "codex" | "antigravity" | "pi";
 export type Status = "blocked" | "error" | "done" | "working" | "idle" | "shell";
 
 export interface Terminal {

@@ -105,7 +105,13 @@ impl App {
         {
             return cached.found.clone();
         }
-        let facts = TerminalFacts { provider, pid: terminal.pid, cwd: &terminal.cwd, title: &terminal.raw_title };
+        let facts = TerminalFacts {
+            provider,
+            pid: terminal.pid,
+            cwd: &terminal.cwd,
+            title: &terminal.raw_title,
+            since: terminal.created_ms,
+        };
         // Before its first turn an agent has written nothing: the folder's newest session is another's.
         let found =
             sessions::find_session(&self.home, &facts).filter(|s| terminal.turn > 0 || s.kind != MatchKind::Directory);
@@ -118,7 +124,13 @@ impl App {
     pub fn is_new(&self, terminal: &Terminal) -> bool {
         let provider = terminal.provider.as_deref().filter(|_| !terminal.remote).and_then(Provider::parse);
         provider.is_some_and(|provider| {
-            let facts = TerminalFacts { provider, pid: terminal.pid, cwd: &terminal.cwd, title: &terminal.raw_title };
+            let facts = TerminalFacts {
+                provider,
+                pid: terminal.pid,
+                cwd: &terminal.cwd,
+                title: &terminal.raw_title,
+                since: terminal.created_ms,
+            };
             terminal.turn == 0 || sessions::is_unwritten(&self.home, &facts)
         })
     }
@@ -128,7 +140,7 @@ impl App {
         let log = self.session_of(terminal).and_then(|s| self.reader(&s).ok());
         let mut log = log.map(|r| r.lock().unwrap().transcript().settings.clone()).unwrap_or_default();
         let seen = controls::on_screen(provider, screen);
-        if log.window.is_none() {
+        if log.window.is_none() && seen.window.is_none() {
             let model = controls::merged(provider, log.clone(), seen.clone()).model;
             let mut windows = self.windows.lock().unwrap();
             log.window = model.as_ref().and_then(|m| windows.get(m).copied());

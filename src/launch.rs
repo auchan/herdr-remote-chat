@@ -1,12 +1,13 @@
 //! Starting agents the way Herdr does: in a shell that stays when the agent exits.
 
+use crate::controls::Choice;
 use crate::hc;
 use crate::process::Failure;
 use std::time::Duration;
 
 /// The agents whose conversations we can show, and their commands in Herdr's own table.
-pub const AGENTS: [(&str, &[&str]); 3] =
-    [("claude-code", &["claude"]), ("codex", &["codex", "--no-daemon"]), ("antigravity", &["agy"])];
+pub const AGENTS: [(&str, &[&str]); 4] =
+    [("claude-code", &["claude"]), ("codex", &["codex", "--no-daemon"]), ("antigravity", &["agy"]), ("pi", &["pi"])];
 
 pub fn command_of(agent: &str) -> Option<&'static [&'static str]> {
     AGENTS.iter().find(|(key, _)| *key == agent).map(|(_, command)| *command)
@@ -65,6 +66,26 @@ pub async fn installed(machine: Option<&str>) -> Result<Vec<&'static str>, Failu
     // Run by the core, which knows a PATH newer than the one we started with.
     let out = hc::exec(&argv, machine, Duration::from_secs(20)).await?;
     Ok(found_in(&out))
+}
+
+/// The models pi knows of, from its own table: "provider  model  context  max-out  thinking  images".
+pub async fn pi_models(machine: Option<&str>) -> Result<Vec<Choice>, Failure> {
+    let command = ["pi", "--list-models"];
+    let argv = if here_is_windows(machine) {
+        vec![powershell(), "-NoLogo".into(), "-Command".into(), format!("& {}", command.join(" "))]
+    } else {
+        in_shell(r#""$@""#, "command $argv[2..]", &command)
+    };
+    Ok(pi_models_in(&hc::exec(&argv, machine, Duration::from_secs(20)).await?))
+}
+
+pub fn pi_models_in(out: &str) -> Vec<Choice> {
+    let row = |line: &str| {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let [provider, model, window, _, "yes" | "no", "yes" | "no"] = parts[..] else { return None };
+        Some(Choice { name: format!("{provider}/{model}"), about: window.to_string(), cursor: false })
+    };
+    out.lines().filter_map(row).collect()
 }
 
 const NO_FOLDER: &str = "no-folder";

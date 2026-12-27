@@ -554,3 +554,29 @@ fn typing_that_waited_too_long_is_thrown_away() {
     assert_eq!(typed.take(late), None);
     assert!(!typed.add(&vec![0; Typed::MOST], now) && typed.add(b"x", now));
 }
+
+#[test]
+fn pi_is_read_from_its_foot_and_lists() {
+    use herdr_remote_chat::controls::{confirms, on_screen, pi_levels};
+    use herdr_remote_chat::launch::pi_models_in;
+    use herdr_remote_chat::parsers::Provider;
+
+    let foot = |line: &str| on_screen(Provider::Pi, &format!("─────\n\n─────\n~/work (main)\n{line}"));
+    let seen = foot("↑12k ↓1.2k $0.031 (sub) 4.5%/272k (auto)          (openai-codex) gpt-6-astra • low");
+    assert_eq!((seen.model.as_deref(), seen.effort.as_deref()), (Some("openai-codex/gpt-6-astra"), Some("low")));
+    assert_eq!((seen.percent, seen.window, seen.mode), (Some(5), Some(272_000), None));
+    let seen = foot("?/1.0M (auto)   some/auto • thinking off → deepseek-v4 • high");
+    assert_eq!((seen.model.as_deref(), seen.effort.as_deref()), (Some("some/auto"), Some("off")));
+    assert_eq!((seen.percent, seen.window), (None, Some(1_000_000)));
+
+    assert!(confirms("gpt-6-astra", "openai-codex/gpt-6-astra") && !confirms("astra", "openai-codex/gpt-6-astra"));
+
+    let list = "Thinking Level\n\n>\n\n    minimal   Very brief reasoning\n→ ✓ high      Deep reasoning · default\n\n  Enter to select · Escape/Ctrl+C to cancel\n─────\n~\n0.0%/1.0M (auto)";
+    let levels: Vec<_> = pi_levels(list).unwrap().into_iter().map(|c| c.name).collect();
+    assert_eq!(levels, ["minimal", "high"]);
+    assert!(pi_levels("Thinking Level: high\n─────\n~").is_none());
+
+    let table = "Welcome\nprovider  model  context  max-out  thinking  images\r\ndeepseek  deepseek-v4-flash  1M  384K  yes  no\r\n";
+    let models: Vec<_> = pi_models_in(table).into_iter().map(|c| (c.name, c.about)).collect();
+    assert_eq!(models, [("deepseek/deepseek-v4-flash".to_string(), "1M".to_string())]);
+}

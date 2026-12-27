@@ -3,6 +3,7 @@
 //! only where the agent offers that.
 
 use crate::hc;
+use crate::launch;
 use crate::parsers::Provider;
 use crate::process::Failure;
 use serde::Serialize;
@@ -35,6 +36,11 @@ pub fn effort_id(name: &str) -> String {
         "extra high" => "xhigh".into(),
         other => other.into(),
     }
+}
+
+/// Whether an agent shows that it has what was asked for. Pi leaves out the provider where there is no room.
+pub fn confirms(shown: &str, asked: &str) -> bool {
+    same(shown, asked) || asked.strip_suffix(shown).is_some_and(|provider| provider.ends_with('/'))
 }
 
 /// For comparing "gpt-6.3-astra" with "GPT-6.3 Astra".
@@ -133,6 +139,29 @@ pub fn on_screen(provider: Provider, screen: &str) -> Settings {
                 }
             }
         }
+        Provider::Pi => {
+            // "↑12k $0.031 4.5%/272k (auto)        (openai-codex) gpt-6-astra • low"
+            for line in foot {
+                let (left, right) = line.trim().split_once("  ").unwrap_or((line.trim(), ""));
+                let gauge = left.split_whitespace().find_map(|word| {
+                    let (share, window) = word.split_once('/')?;
+                    let percent = share.strip_suffix('%').and_then(|n| n.parse::<f64>().ok());
+                    (percent.is_some() || share == "?").then_some((percent, tokens(window)?))
+                });
+                let Some((percent, window)) = gauge else { continue };
+                found.percent = percent.map(|p| (p.round() as u64).min(100));
+                found.window = Some(window);
+                // Behind an arrow is where a virtual model sent the last message.
+                let right = right.split(" → ").next().unwrap_or("").trim();
+                let (model, effort) = right.split_once(" • ").map_or((right, None), |(m, e)| (m, Some(e)));
+                let model = match model.strip_prefix('(').and_then(|m| m.split_once(") ")) {
+                    Some((provider, model)) => format!("{provider}/{model}"),
+                    None => model.to_string(),
+                };
+                found.model = Some(model).filter(|m| !m.is_empty() && m != "no-model");
+                found.effort = effort.map(|e| e.trim_start_matches("thinking ").to_string());
+            }
+        }
     }
     found
 }
@@ -163,7 +192,7 @@ pub fn merged(provider: Provider, log: Settings, screen: Settings) -> Settings {
         effort,
         mode: screen.mode.or(log.mode),
         used: log.used,
-        window: log.window,
+        window: screen.window.or(log.window),
         percent,
     }
 }
@@ -278,22 +307,24 @@ pub fn estimated_window(used: u64, percent: u64) -> Option<u64> {
     steps.into_iter().map(|step| most / step * step).find(|size| *size > 0 && *size >= least)
 }
 
+/// "512.0k" or "1M"
+fn tokens(text: &str) -> Option<u64> {
+    let text = text.trim().to_lowercase();
+    let (digits, by) = match text.chars().last()? {
+        'k' => (&text[..text.len() - 1], 1e3),
+        'm' => (&text[..text.len() - 1], 1e6),
+        _ => (text.as_str(), 1.0),
+    };
+    Some((digits.replace(',', "").parse::<f64>().ok()? * by) as u64)
+}
+
 /// "0/512.0k tokens" in what `/context` shows.
 pub fn window_size(screen: &str) -> Option<u64> {
-    let number = |text: &str| -> Option<u64> {
-        let text = text.trim().to_lowercase();
-        let (digits, by) = match text.chars().last()? {
-            'k' => (&text[..text.len() - 1], 1e3),
-            'm' => (&text[..text.len() - 1], 1e6),
-            _ => (text.as_str(), 1.0),
-        };
-        Some((digits.replace(',', "").parse::<f64>().ok()? * by) as u64)
-    };
     screen.lines().rev().find_map(|line| {
         let (before, _) = line.split_once(" tokens")?;
         let (used, window) = before.rsplit_once('/')?;
-        number(used.split_whitespace().last()?)?;
-        number(window).filter(|n| *n >= 1000)
+        tokens(used.split_whitespace().last()?)?;
+        tokens(window).filter(|n| *n >= 1000)
     })
 }
 
@@ -316,6 +347,27 @@ impl From<Failure> for Trouble {
 /// cursor on "Yes".
 fn asks(screen: &str) -> bool {
     screen.trim_end().lines().last().is_some_and(|l| l.contains("enter to confirm"))
+}
+
+/// The foot of pi's lists.
+fn is_pi_list(screen: &str) -> bool {
+    let foot = screen.lines().rev().filter(|l| !l.trim().is_empty()).take(8);
+    foot.into_iter().any(|l| l.contains(" to select") && l.contains(" to cancel"))
+}
+
+/// The levels in pi's list: "→ ✓ high      Deep reasoning · default".
+pub fn pi_levels(screen: &str) -> Option<Vec<Choice>> {
+    let (_, list) = screen.rsplit_once("Thinking Level").filter(|_| is_pi_list(screen))?;
+    let row = |line: &str| {
+        let line = line.trim().trim_start_matches(['→', '✓', ' ']);
+        let name = line.split_whitespace().next()?;
+        (name == "off" || EFFORTS.contains(&name)).then(|| Choice {
+            name: name.into(),
+            about: String::new(),
+            cursor: false,
+        })
+    };
+    Some(list.lines().filter_map(row).collect::<Vec<_>>()).filter(|levels| !levels.is_empty())
 }
 
 const BEAT: Duration = Duration::from_millis(120);
@@ -379,13 +431,17 @@ impl Hand<'_> {
         ];
         for _ in 0..4 {
             match self.screen().await {
-                Ok(screen) if asks(&screen) || TITLES.iter().any(|t| menu(&screen, t).is_some()) => {
+                Ok(screen) if self.is_open(&screen) || TITLES.iter().any(|t| menu(&screen, t).is_some()) => {
                     let _ = self.press("esc", 1).await;
                     tokio::time::sleep(BEAT * 3).await;
                 }
                 _ => return,
             }
         }
+    }
+
+    fn is_open(&self, screen: &str) -> bool {
+        if self.provider == Provider::Pi { is_pi_list(screen) } else { asks(screen) }
     }
 
     async fn go_to(&self, title: &str, wanted: &str) -> Result<(), Trouble> {
@@ -421,10 +477,15 @@ impl Hand<'_> {
             Provider::Claude => "Select model",
             Provider::Codex => "Select Model and Effort",
             Provider::Antigravity => "Switch Model",
+            Provider::Pi => "",
         }
     }
 
     pub async fn models(&self) -> Result<Vec<Choice>, Trouble> {
+        if self.provider == Provider::Pi {
+            let all = launch::pi_models(self.address.split_once('/').map(|(machine, _)| machine)).await?;
+            return if all.is_empty() { Err(Trouble::Menu) } else { Ok(all) };
+        }
         let found = self.read_models().await;
         self.leave().await;
         found
@@ -462,6 +523,9 @@ impl Hand<'_> {
     }
 
     async fn read_efforts(&self) -> Result<Vec<Choice>, Trouble> {
+        if self.provider == Provider::Pi {
+            return self.type_until("/thinking", pi_levels).await;
+        }
         if self.provider == Provider::Codex {
             self.open("/model", self.model_title()).await?;
             // The cursor is on the current model.
@@ -485,11 +549,32 @@ impl Hand<'_> {
 
     /// `now` is what the agent has, so that Codex, which asks for both, keeps the other one.
     pub async fn set(&self, what: &str, to: &str, now: &Settings) -> Result<(), Trouble> {
+        if self.provider == Provider::Pi {
+            return self.tell_pi(what, to).await;
+        }
         let done = match what {
             "model" => self.set_model(to, now).await,
             "effort" => self.set_effort(to).await,
             _ => self.set_mode(to).await,
         };
+        self.leave().await;
+        done
+    }
+
+    /// Its commands take the value, and keep it for this session.
+    async fn tell_pi(&self, what: &str, to: &str) -> Result<(), Trouble> {
+        let command = match what {
+            "model" => "/model",
+            "effort" => "/thinking",
+            _ => return Err(Trouble::Unavailable),
+        };
+        let shows = |s: &str| {
+            let now = on_screen(Provider::Pi, s);
+            let value = if what == "model" { now.model } else { now.effort };
+            value.is_some_and(|v| confirms(&v, to)).then_some(())
+        };
+        let done = self.type_until(&format!("{command} {to}"), shows).await;
+        // It lists the models instead if it doesn't have this one.
         self.leave().await;
         done
     }
@@ -500,7 +585,7 @@ impl Hand<'_> {
         self.go_to(title, to).await?;
         match self.provider {
             Provider::Claude => self.for_this_session(title).await,
-            Provider::Antigravity => self.press("enter", 1).await,
+            Provider::Antigravity | Provider::Pi => self.press("enter", 1).await,
             Provider::Codex => {
                 self.press("enter", 1).await?;
                 self.codex_effort(now.effort.as_deref().unwrap_or(""), false).await
@@ -587,6 +672,9 @@ impl Hand<'_> {
 
     /// Has the agent say how large its context window is.
     pub async fn window(&self) -> Result<u64, Trouble> {
+        if self.provider == Provider::Pi {
+            return on_screen(self.provider, &self.screen().await?).window.ok_or(Trouble::Unavailable);
+        }
         let size = self.type_until("/context", window_size).await;
         if self.provider == Provider::Antigravity {
             let _ = self.press("esc", 1).await;

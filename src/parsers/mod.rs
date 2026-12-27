@@ -6,6 +6,7 @@
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
+pub mod pi;
 pub mod tool;
 
 use crate::controls::Settings;
@@ -41,6 +42,8 @@ pub enum Provider {
     Codex,
     #[serde(rename = "antigravity")]
     Antigravity,
+    #[serde(rename = "pi")]
+    Pi,
 }
 
 impl Provider {
@@ -49,6 +52,7 @@ impl Provider {
             "claude-code" => Some(Self::Claude),
             "codex" => Some(Self::Codex),
             "antigravity" => Some(Self::Antigravity),
+            "pi" => Some(Self::Pi),
             _ => None,
         }
     }
@@ -362,6 +366,7 @@ impl SessionReader {
             Provider::Claude => claude::apply(&mut self.transcript, id, record),
             Provider::Codex => codex::apply(&mut self.transcript, id, record),
             Provider::Antigravity => antigravity::apply(&mut self.transcript, id, record),
+            Provider::Pi => pi::apply(&mut self.transcript, id, record),
         }
     }
 }

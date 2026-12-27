@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A polished **conversation UI** for Claude Code, Codex and Antigravity in Herdr, on your **phone** and in **any PC browser**. Readable chats, expandable diffs, approvals, images, tabs and split panes, with the live terminal one tap away. Connect from anywhere via **Cloudflare** or **Tailscale**.
+A polished **conversation UI** for Claude Code, Codex, Antigravity and Pi in Herdr, on your **phone** and in **any PC browser**. Readable chats, expandable diffs, approvals, images, tabs and split panes, with the live terminal one tap away. Connect from anywhere via **Cloudflare** or **Tailscale**.
 
 One Rust program with its web page built in; it doesn't need Node to run.
 
@@ -14,7 +14,7 @@ One Rust program with its web page built in; it doesn't need Node to run.
 
 - **Phone and PC:** the same page fits both. On a wide screen, use tabs and split panes, and drag agents into place, to follow several at once
 - **Conversation or terminal:** one button switches an agent between a readable conversation, with tool calls and code changes you can expand, and its live terminal, with colors and images, which you can type into. Choose under Settings > Look which comes first
-- Reads the conversations of **Claude Code**, **Codex** and **Antigravity** on this computer. Agents on other machines, and plain terminals, show the live terminal
+- Reads the conversations of **Claude Code**, **Codex**, **Antigravity** and **Pi** on this computer. Agents on other machines, and plain terminals, show the live terminal
 - When an agent waits for an approval, choose the answer on your phone
 - Shows the images you sent and the ones an agent looked at as thumbnails; click one to view it
 - Paste with Ctrl+V, or use the + in the message box, to send images and other files to an agent

@@ -1,7 +1,7 @@
 //! Finds the session log behind a terminal.
 
 use crate::open_files;
-use crate::parsers::{Provider, antigravity, claude, mtime_ms, read_first_record, str_at};
+use crate::parsers::{Provider, antigravity, claude, mtime_ms, opt_string, pi, read_first_record, str_at};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -40,6 +40,8 @@ pub struct TerminalFacts<'a> {
     pub pid: Option<u32>,
     pub cwd: &'a str,
     pub title: &'a str,
+    /// When its terminal was opened.
+    pub since: Option<u64>,
 }
 
 /// Never falls back to "the newest session anywhere": showing one agent's conversation while
@@ -77,6 +79,18 @@ pub fn find_session(home: &Path, facts: &TerminalFacts) -> Option<SessionMatch> 
             log.is_file().then_some(())?;
             found(log, MatchKind::Exact)
         }
+        Provider::Pi => {
+            // It names no file, but it has written to it since the terminal was opened.
+            let mut logs = jsonl_in(&pi_folder(home, facts.cwd));
+            logs.retain(|p| fs::metadata(p).is_ok_and(|m| mtime_ms(&m) >= facts.since.unwrap_or(0)));
+            sort_newest(&mut logs);
+            let named = |path: &&PathBuf| pi_title(path).0.is_some_and(|name| is_pi_title(facts.title, &name));
+            if let Some(path) = logs.iter().take(20).find(named) {
+                return found(path.clone(), MatchKind::Exact);
+            }
+            let kind = if logs.len() == 1 && facts.since.is_some() { MatchKind::Exact } else { MatchKind::Directory };
+            found(logs.into_iter().next()?, kind)
+        }
     }
 }
 
@@ -103,6 +117,36 @@ fn claude_log(home: &Path, id: &str) -> Option<PathBuf> {
 
 fn antigravity_log(home: &Path, id: &str) -> PathBuf {
     home.join(".gemini/antigravity-cli/brain").join(id).join(".system_generated/logs/transcript.jsonl")
+}
+
+fn pi_folder(home: &Path, cwd: &str) -> PathBuf {
+    let cwd = cwd.trim_end_matches(['/', '\\']);
+    let name = cwd.strip_prefix(['/', '\\']).unwrap_or(cwd).replace(['/', '\\', ':'], "-");
+    home.join(".pi/agent/sessions").join(format!("--{name}--"))
+}
+
+/// "π - name - folder"
+fn is_pi_title(title: &str, name: &str) -> bool {
+    title.split_once(" - ").and_then(|(_, rest)| rest.strip_prefix(name)).is_some_and(|rest| rest.starts_with(" - "))
+}
+
+/// The name of a session and its first message. A name comes early, or late when it is changed.
+fn pi_title(path: &Path) -> (Option<String>, Option<String>) {
+    const PART: u64 = 256 << 10;
+    let read = || {
+        let mut file = File::open(path).ok()?;
+        let size = file.metadata().ok()?.len();
+        let mut buf = Vec::new();
+        file.by_ref().take(PART).read_to_end(&mut buf).ok()?;
+        if size > PART {
+            buf.push(b'\n');
+            file.seek(SeekFrom::Start(PART.max(size - PART))).ok()?;
+            file.read_to_end(&mut buf).ok()?;
+        }
+        Some(buf)
+    };
+    let buf = read().unwrap_or_default();
+    pi::title(buf.split(|b| *b == b'\n').filter_map(|line| serde_json::from_slice(line).ok()))
 }
 
 /// All rollout logs, newest first.
@@ -189,6 +233,8 @@ pub fn list_sessions(home: &Path, provider: Provider, cwd: Option<&str>, max: us
         }
         Provider::Claude => subdirs(&home.join(".claude/projects")).iter().flat_map(|d| jsonl_in(d)).collect(),
         Provider::Codex => codex_logs(home),
+        Provider::Pi if let Some(cwd) = cwd => jsonl_in(&pi_folder(home, cwd)),
+        Provider::Pi => subdirs(&home.join(".pi/agent/sessions")).iter().flat_map(|d| jsonl_in(d)).collect(),
         Provider::Antigravity => subdirs(&home.join(".gemini/antigravity-cli/brain"))
             .iter()
             .map(|d| antigravity_log(home, file_name(d)))
@@ -220,6 +266,11 @@ pub fn list_sessions(home: &Path, provider: Provider, cwd: Option<&str>, max: us
                     let title =
                         read_first_record(&path).map(|r| antigravity::user_request(str_at(&r, "content")).to_string());
                     (id, title, None)
+                }
+                Provider::Pi => {
+                    let (name, first) = pi_title(&path);
+                    let id = stem.split_once('_').map_or(stem.as_str(), |(_, id)| id).to_string();
+                    (id, name.or(first), read_first_record(&path).and_then(|r| opt_string(&r, "cwd")))
                 }
             };
             let mtime_ms = fs::metadata(&path).map_or(0, |m| mtime_ms(&m));
@@ -265,6 +316,7 @@ pub fn is_session_log(home: &Path, provider: Provider, path: &Path) -> bool {
         Provider::Claude => home.join(".claude/projects"),
         Provider::Codex => home.join(".codex/sessions"),
         Provider::Antigravity => home.join(".gemini/antigravity-cli/brain"),
+        Provider::Pi => home.join(".pi/agent/sessions"),
     };
     let (Ok(root), Ok(path)) = (root.canonicalize(), path.canonicalize()) else {
         return false;

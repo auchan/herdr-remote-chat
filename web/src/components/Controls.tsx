@@ -140,6 +140,8 @@ function Choices({ of, props, back, close }: { of: "model" | "effort"; props: Pr
   const { busy, error, change } = useChange(props);
   const [list, setList] = useState<Choice[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const { address } = terminal;
   useEffect(() => {
     let gone = false;
@@ -156,7 +158,18 @@ function Choices({ of, props, back, close }: { of: "model" | "effort"; props: Pr
         {busy && <Spinner className="ml-auto" />}
       </button>
       {!list && !failed && <p className="flex items-center gap-2 px-2 py-2 text-xs text-muted"><Spinner />{w.readingChoices}</p>}
-      {list?.map(({ name, about }) => {
+      {/* Pi offers the models of every provider, hundreds in all. */}
+      {list && list.length > 15 && (
+        <input
+          type="search"
+          aria-label={w.search}
+          placeholder={w.search}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="sticky top-0 z-10 mb-1 h-8 w-full rounded-lg border border-line bg-bg px-2.5 text-[0.8125rem] outline-none placeholder:text-faint focus:border-accent touch:h-11 touch:text-base"
+        />
+      )}
+      {list?.filter(({ name }) => words.every((word) => name.toLowerCase().includes(word))).map(({ name, about }) => {
         const on = plain(name) === plain(now[of] ?? "");
         return (
           <Option
@@ -191,7 +204,7 @@ function ModelPanel({ props, close }: { props: Props; close: () => void }) {
   );
   return (
     <>
-      {row("model", now.model)}
+      {row("model", now.model?.split("/").at(-1) ?? null)}
       {row("effort", now.effort && effortName(now.effort))}
       {working && <Note>{w.whenDone}</Note>}
     </>
@@ -207,7 +220,7 @@ export function ModelMenu(props: Props) {
       className="min-w-0 shrink!"
       face={
         <>
-          <span className="truncate">{model ?? w.model}</span>
+          <span className="truncate">{model?.split("/").at(-1) ?? w.model}</span>
           {effort && <span className="shrink-0 text-faint">{effortName(effort)}</span>}
           <ChevronDown size="0.75rem" className="hidden shrink-0 text-faint @md:block" />
         </>

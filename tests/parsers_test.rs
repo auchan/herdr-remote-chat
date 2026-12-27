@@ -336,3 +336,40 @@ fn thumbnails_are_small_and_only_pictures_are_served() {
     assert_eq!(pictures::mime_of(b"<svg xmlns='http://www.w3.org/2000/svg'><script/></svg>"), None);
     assert_eq!(pictures::mime_of(b"<html>"), None);
 }
+
+#[test]
+fn pi_sessions_are_read() {
+    let said =
+        |role: &str, content: serde_json::Value| json!({"type":"message","message":{"role":role,"content":content}});
+    let png = "iVBORw0KGgo=";
+    let records = [
+        json!({"type":"session","version":3,"id":"s","cwd":"/work"}),
+        json!({"type":"model_change","provider":"openai-codex","modelId":"gpt-6-astra"}),
+        json!({"type":"thinking_level_change","thinkingLevel":"low"}),
+        said("system", json!("hidden")),
+        said("user", json!([{"type":"text","text":"看图"},{"type":"image","data":png,"mimeType":"image/png"}])),
+        json!({"type":"message","message":{"role":"assistant","model":"gpt-6-astra","stopReason":"toolUse","usage":{"totalTokens":1200},"content":[
+            {"type":"thinking","thinking":"想一下"},
+            {"type":"toolCall","id":"a","name":"edit","arguments":{"path":"a.rs","edits":[{"oldText":"one","newText":"two"}]}},
+            {"type":"toolCall","id":"b","name":"write","arguments":{"path":"b.rs","content":"new"}},
+            {"type":"toolCall","id":"c","name":"bash","arguments":{"command":"ls"}}]}}),
+        json!({"type":"message","message":{"role":"toolResult","toolCallId":"c","isError":true,"content":[{"type":"text","text":"no"}]}}),
+        json!({"type":"message","message":{"role":"assistant","stopReason":"error","errorMessage":"WebSocket error","content":[]}}),
+        said("user", json!("<skill name=\"tidy\" location=\"/s\">\nlong\n</skill>\n\nsrc")),
+    ];
+    let (_dir, path) = log(&records);
+    let reader = SessionReader::open(Provider::Pi, &path).unwrap();
+    let settings = &reader.transcript().settings;
+    assert_eq!(
+        (settings.model.as_deref(), settings.effort.as_deref()),
+        (Some("openai-codex/gpt-6-astra"), Some("low"))
+    );
+    assert_eq!(settings.used, Some(1200));
+    let messages = reader.transcript().messages();
+    let texts: Vec<&str> = messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(texts, ["看图", "", "Error: WebSocket error", "/skill:tidy src"]);
+    assert!(pictures::load(Provider::Pi, &path, &messages[0].images[0]).is_some());
+    let tools: Vec<_> = messages[1].tools.iter().map(|t| (t.kind, t.target.as_str(), t.diff.as_deref())).collect();
+    assert_eq!(tools, [("edit", "a.rs", Some("-one\n+two")), ("edit", "b.rs", Some("+new")), ("command", "ls", None)]);
+    assert!(messages[1].tools[2].is_error && messages[1].thinking == "想一下");
+}

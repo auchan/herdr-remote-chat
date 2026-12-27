@@ -5,6 +5,7 @@ export const providerName = (provider: string | null) =>
   provider === "claude-code" ? "Claude Code"
   : provider === "codex" ? "Codex"
   : provider === "antigravity" ? "Antigravity"
+  : provider === "pi" ? "Pi"
   : (provider ?? w.terminal);
 
 export const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;

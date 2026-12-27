@@ -2,7 +2,7 @@ icon.svg, icon-*.png, apple-touch-icon.png: the app icon of Herdr, with a signal
 The ram is from https://github.com/herdrdev/herdr (assets/logo.svg), under the Apache License 2.0 (below).
 Herdr Remote is not made by the Herdr project.
 
-The agents' icons: from LobeHub, under the MIT License.
+The agents' icons: from LobeHub, under the MIT License. Pi's is its own mark, as in Herdr.
 
 MIT License
 

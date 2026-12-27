@@ -21,7 +21,7 @@ fn write(home: &Path, path: &str, text: &str, age_secs: u64) -> PathBuf {
 }
 
 fn facts<'a>(provider: Provider, pid: u32, cwd: &'a str, title: &'a str) -> TerminalFacts<'a> {
-    TerminalFacts { provider, pid: Some(pid), cwd, title }
+    TerminalFacts { provider, pid: Some(pid), cwd, title, since: None }
 }
 
 #[test]
@@ -137,4 +137,38 @@ fn sessions_are_listed_by_folder() {
     let (here, there) = (codex("a", "F:/lab", 9), codex("b", "F:/other", 1));
     assert_eq!(list(Provider::Codex, Some("F:/lab/")), std::slice::from_ref(&here));
     assert_eq!(list(Provider::Codex, None), [there, here]);
+}
+
+#[test]
+fn pi_is_known_by_its_title_or_by_what_it_wrote() {
+    let home = tempdir().unwrap();
+    let home = home.path();
+    let session = |id: &str, name: &str, age| {
+        let text = format!(
+            "{{\"type\":\"session\",\"id\":\"{id}\",\"cwd\":\"/work/lab\"}}\n{{\"type\":\"message\",\"message\":{{\"role\":\"user\",\"content\":\"hello\"}}}}\n{{\"type\":\"session_info\",\"name\":\"{name}\"}}\n"
+        );
+        write(home, &format!(".pi/agent/sessions/--work-lab--/2026_{id}.jsonl"), &text, age)
+    };
+    let (old, named, newest) = (session("a", "", 500), session("b", "Fix it", 100), session("c", "", 10));
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let find = |title, age: u64| {
+        let since = Some(now - age * 1000);
+        find_session(home, &TerminalFacts { provider: Provider::Pi, pid: None, cwd: "/work/lab", title, since })
+            .map(|found| (found.path, found.kind))
+    };
+    assert_eq!(find("π - Fix it - lab", 900), Some((named, MatchKind::Exact)));
+    assert_eq!(find("π - lab", 900), Some((newest.clone(), MatchKind::Directory)));
+    // The only one written to since the terminal was opened.
+    assert_eq!(find("π - lab", 50), Some((newest.clone(), MatchKind::Exact)));
+    assert_eq!(find("π - lab", 5), None);
+
+    let listed = list_sessions(home, Provider::Pi, Some("/work/lab"), 9);
+    let listed: Vec<_> = listed.iter().map(|s| (s.id.as_str(), s.title.as_deref(), s.folder.as_deref())).collect();
+    let here = Some("/work/lab");
+    assert_eq!(listed, [("c", Some("hello"), here), ("b", Some("Fix it"), here), ("a", Some("hello"), here)]);
+    assert!(is_session_log(home, Provider::Pi, &old));
+    if cfg!(windows) {
+        let log = write(home, ".pi/agent/sessions/--F--Work bench--/1_d.jsonl", "", 1);
+        assert_eq!(list_sessions(home, Provider::Pi, Some(r"F:\Work bench\"), 9)[0].file_path, log);
+    }
 }

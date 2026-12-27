@@ -38,7 +38,7 @@ fn kind_of(name: &str) -> &'static str {
         "bash" | "powershell" | "shell" | "exec" | "exec_command" | "run_command" | "local_shell" => "command",
         "read" | "read_file" | "view_file" | "view_image" | "notebookread" => "read",
         "edit" | "multiedit" | "write" | "notebookedit" | "edit_file" | "write_file" | "apply_patch" => "edit",
-        "grep" | "glob" | "ls" | "list_dir" | "grep_search" | "find_by_name" | "toolsearch" => "search",
+        "grep" | "glob" | "ls" | "list_dir" | "grep_search" | "find" | "find_by_name" | "toolsearch" => "search",
         "websearch" | "webfetch" | "search_web" | "web_search" | "read_url_content" => "web",
         "agent" | "task" | "spawn_agent" => "agent",
         "todowrite" | "update_plan" | "update_steps" | "taskcreate" | "taskupdate" => "plan",
@@ -90,26 +90,33 @@ fn diff_of(args: &Value) -> Option<String> {
     if let Some(source) = args.as_str() {
         return embedded_patch(source);
     }
-    let text = |keys: [&str; 2]| keys.iter().find_map(|k| args.get(k).and_then(Value::as_str));
+    let text = |keys: [&str; 3]| keys.iter().find_map(|k| args.get(k).and_then(Value::as_str));
 
-    if let Some(patch) = text(["patch", "input"]).and_then(embedded_patch) {
+    if let Some(patch) =
+        ["patch", "input"].iter().find_map(|k| args.get(k).and_then(Value::as_str)).and_then(embedded_patch)
+    {
         return Some(patch);
     }
-    if let (Some(old), Some(new)) = (text(["old_string", "Target"]), text(["new_string", "Replacement"])) {
+    if let (Some(old), Some(new)) =
+        (text(["old_string", "Target", "oldText"]), text(["new_string", "Replacement", "newText"]))
+    {
         return Some(replace_diff(old, new));
     }
     if let Some(edits) = args.get("edits").or_else(|| args.get("Edits")).and_then(Value::as_array) {
         let hunks: Vec<String> = edits
             .iter()
             .filter_map(|e| {
-                let get = |keys: [&str; 2]| keys.iter().find_map(|k| e.get(k).and_then(Value::as_str));
-                Some(replace_diff(get(["old_string", "Target"])?, get(["new_string", "Replacement"])?))
+                let get = |keys: [&str; 3]| keys.iter().find_map(|k| e.get(k).and_then(Value::as_str));
+                Some(replace_diff(
+                    get(["old_string", "Target", "oldText"])?,
+                    get(["new_string", "Replacement", "newText"])?,
+                ))
             })
             .collect();
         return (!hunks.is_empty()).then(|| hunks.join("\n@@\n"));
     }
-    if text(["file_path", "Path"]).is_some() {
-        return text(["content", "Content"]).map(|c| prefixed("+", c.lines()));
+    if text(["file_path", "Path", "path"]).is_some() {
+        return args.get("content").or(args.get("Content")).and_then(Value::as_str).map(|c| prefixed("+", c.lines()));
     }
     None
 }
