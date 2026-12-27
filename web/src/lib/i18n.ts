@@ -120,7 +120,6 @@ export const en = {
   nextPicture: "Next image",
   pictureGone: "This image is no longer available",
 
-  sessionExact: "This terminal's session was found automatically. There is usually no need to change it.",
   sessionManual: "This is the session you chose.",
   sessionUnknown: "It isn't certain which session this terminal uses. You can choose it here.",
   matchAgain: "Match automatically again",
@@ -399,7 +398,6 @@ export const zh: typeof en = {
   nextPicture: "下一张",
   pictureGone: "这张图片已经不在了",
 
-  sessionExact: "已自动找到这个终端正在使用的会话，一般不用改。",
   sessionManual: "现在显示的是你手动选的会话。",
   sessionUnknown: "没能确定这个终端在用哪个会话，可以在这里指定。",
   matchAgain: "改回自动匹配",

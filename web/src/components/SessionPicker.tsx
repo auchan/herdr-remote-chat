@@ -27,16 +27,12 @@ export function SessionPicker({ terminal, match, onClose }: { terminal: Terminal
 
   return (
     <Sheet title={w.chooseSession} onClose={onClose}>
-      <p className="text-sm text-muted">
-        {match === "exact" ? w.sessionExact
-        : match === "manual" ? w.sessionManual
-        : w.sessionUnknown}
-      </p>
+      {match !== "exact" && <p className="text-sm text-muted">{match === "manual" ? w.sessionManual : w.sessionUnknown}</p>}
       {match === "manual" && <Button className="mt-3" onClick={() => void choose(null)}>{w.matchAgain}</Button>}
       {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
       {!data && !error && <p className="mt-4 text-sm text-faint">{w.loading}</p>}
       {data && (
-        <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div className="mt-4 flex flex-wrap items-center gap-2 first:mt-0">
           <label className="flex h-8 min-w-40 flex-1 items-center gap-2 rounded-lg bg-fill px-2.5 text-faint focus-within:ring-1 focus-within:ring-accent touch:h-11">
             <Search size="0.8125rem" className="shrink-0" />
             <input
