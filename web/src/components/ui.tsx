@@ -17,6 +17,8 @@ export function Spinner({ size = "0.75rem", className = "", label }: { size?: st
       aria-label={label}
       aria-hidden={!label || undefined}
       className={`shrink-0 animate-[spin_900ms_linear_infinite] ${className}`}
+      // All of them turn together, whenever each one appeared.
+      onAnimationStart={(e) => e.currentTarget.getAnimations().forEach((turn) => (turn.startTime = 0))}
     >
       <circle cx="12" cy="12" r="9.4" strokeOpacity="0.24" />
       <path d="M12 2.6a9.4 9.4 0 0 1 9.4 9.4" />
