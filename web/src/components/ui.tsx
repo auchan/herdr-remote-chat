@@ -56,8 +56,9 @@ export function Button({ variant = "secondary", className = "", ...props }: Butt
   );
 }
 
-/** A dialog on wide screens and a bottom sheet on phones. With `nav`, a wide one lists its sections on the left. */
-export function Sheet({ title, nav, onClose, children }: { title: string; nav?: ReactNode; onClose: () => void; children: ReactNode }) {
+/** A dialog on wide screens and a bottom sheet on phones. With `nav`, a wide one lists its sections on the left;
+ * `wide` is as wide as Herdr's command palette. */
+export function Sheet({ title, nav, wide, onClose, children }: { title: string; nav?: ReactNode; wide?: boolean; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
@@ -73,7 +74,7 @@ export function Sheet({ title, nav, onClose, children }: { title: string; nav?: 
         onClose();
       }}
       onClick={(e) => e.target === e.currentTarget && onClose()}
-      className={`mt-auto max-h-[88dvh] w-full max-w-none overflow-hidden rounded-t-2xl bg-raised text-fg shadow-2xl sm:m-auto sm:rounded-2xl ${nav ? "sm:max-w-lg md:max-w-[min(94vw,52rem)]" : "sm:max-w-lg"}`}
+      className={`mt-auto max-h-[88dvh] w-full max-w-none overflow-hidden rounded-t-2xl bg-raised text-fg shadow-2xl sm:m-auto sm:rounded-2xl ${nav ? "sm:max-w-lg md:max-w-[min(94vw,52rem)]" : wide ? "sm:max-w-[min(94vw,38.75rem)]" : "sm:max-w-lg"}`}
     >
       <div className={`flex max-h-[88dvh] ${nav ? "md:h-[min(88dvh,38rem)]" : ""}`}>
         {nav && (

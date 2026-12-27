@@ -26,7 +26,7 @@ export function SessionPicker({ terminal, match, onClose }: { terminal: Terminal
   const choose = (filePath: string | null) => api.bind(terminal.address, filePath).then(onClose, fail);
 
   return (
-    <Sheet title={w.chooseSession} onClose={onClose}>
+    <Sheet title={w.chooseSession} wide onClose={onClose}>
       {match !== "exact" && <p className="text-sm text-muted">{match === "manual" ? w.sessionManual : w.sessionUnknown}</p>}
       {match === "manual" && <Button className="mt-3" onClick={() => void choose(null)}>{w.matchAgain}</Button>}
       {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
