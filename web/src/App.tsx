@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AgentList, AgentRail } from "./components/AgentList";
 import { ChatView } from "./components/ChatView";
+import { Drawer } from "./components/Drawer";
 import { Ending } from "./components/Ending";
 import { Login } from "./components/Login";
 import { NewSpace } from "./components/NewSession";
@@ -60,7 +61,7 @@ export function App() {
         </div>
       : !selected ?
         <aside className="min-h-0 flex-1">{list}</aside>
-      : <main className="min-h-0 flex-1 bg-bg">
+      : <Drawer list={list} current={selected}>
           {terminal ? <ChatView terminal={terminal} />
           : terminals ?
             <div className="grid h-full place-content-center justify-items-center gap-4 p-6 text-center text-muted">
@@ -68,7 +69,7 @@ export function App() {
               <Button onClick={closeTerminal}>{w.backToList}</Button>
             </div>
           : <p className="grid h-full place-content-center p-6 text-sm text-faint">{w.connecting}</p>}
-        </main>}
+        </Drawer>}
       {newSpace && <NewSpace machine={newSpace.machine} onClose={() => setNewSpace(null)} />}
       <Ending />
       {settings && <Settings onClose={() => setSettings(false)} />}

@@ -54,6 +54,8 @@
 
 @layer base {
   html, body, #root { height: 100%; }
+  /* A swipe must not leave the page: on a phone it opens the list. */
+  html { overscroll-behavior: none; }
   body {
     background: var(--bg);
     color: var(--fg);

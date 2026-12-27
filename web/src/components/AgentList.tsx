@@ -38,6 +38,7 @@ function Row({ terminal, selected }: { terminal: Terminal; selected: boolean }) 
     <li className="group relative" {...dragTerminal(address)}>
       <button
         type="button"
+        data-agent
         aria-current={selected || undefined}
         title={`${title}\n${message}`}
         onClick={(e) => (e.ctrlKey || e.metaKey ? openBeside(address) : openTerminal(address))}
