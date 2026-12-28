@@ -229,15 +229,15 @@ export function Composer({ terminal, starting = false }: { terminal: Terminal; s
           <>
             <div className="flex items-center">
               {input}
-              {suggestion && (
+              {suggestion && touch.matches && (
                 <button
                   type="button"
                   aria-label={w.useSuggestion}
                   title={`${w.useSuggestion}: ${suggestion}`}
                   onClick={useIt}
-                  className="grid shrink-0 place-items-center text-xs text-muted hover:text-fg touch:h-11 touch:px-1.5"
+                  className="grid h-11 shrink-0 place-items-center px-1.5 text-xs text-muted"
                 >
-                  <span className="rounded-md border border-line px-1.5 py-0.5">{touch.matches ? w.fill : "Tab"}</span>
+                  <span className="rounded-md border border-line px-1.5 py-0.5">{w.fill}</span>
                 </button>
               )}
             </div>
