@@ -152,8 +152,8 @@ export function Steps({ steps, live }: { steps: Step[]; live: boolean }) {
             <span className="shimmer truncate">{(current.tool.kind === "command" ? w.running : w.handling)(labelOf(current.tool))}</span>
           : <span className="truncate">{summarize(steps)}</span>}
           {diffs.length > 0 && <DiffCount diff={diffs.join("\n")} />}
-          {failed && <span className="size-1.5 shrink-0 rounded-full bg-bad" title={w.stepFailed} />}
-          <ChevronRight size="0.875rem" className={`shrink-0 text-faint transition-transform ${open ? "rotate-90" : ""}`} />
+          {failed && <span className="beside-text size-1.5 shrink-0 rounded-full bg-bad" title={w.stepFailed} />}
+          <ChevronRight size="0.875rem" className={`beside-text shrink-0 text-faint transition-transform ${open ? "rotate-90" : ""}`} />
         </button>
         {!open && <RowPictures pictures={pictures} />}
       </div>

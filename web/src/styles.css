@@ -73,6 +73,12 @@
   * { scrollbar-width: thin; scrollbar-color: var(--fill-strong) transparent; }
 }
 
+/* Characters sit a little below the middle of their line, so a mark beside them does too.
+   At 1x half a pixel would round up to a whole one, which is too much. */
+@utility beside-text {
+  @media (min-resolution: 1.2dppx) { position: relative; top: 0.5px; }
+}
+
 /* Text of an answer. */
 .prose { overflow-wrap: anywhere; }
 .prose > * + * { margin-top: 0.75em; }
