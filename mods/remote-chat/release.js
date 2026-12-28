@@ -4,6 +4,6 @@
 export const REPO = "auchan/herdr-remote-chat";
 
 /** Same as in Cargo.toml; the release's tag is `v` + this. */
-export const VERSION = "0.4.0";
+export const VERSION = "0.5.0";
 
 export const DOWNLOADS = `https://github.com/${REPO}/releases/download/v${VERSION}`;

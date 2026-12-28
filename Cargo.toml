@@ -1,6 +1,6 @@
 [package]
 name = "herdr-remote-chat"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 description = "Self-hosted single-binary mobile PWA structured chat & remote bridge for herdr-core (Claude Code, Codex, Antigravity, Pi)"
 license = "MIT"
