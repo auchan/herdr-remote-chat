@@ -11,8 +11,10 @@ use herdr_remote_chat::hc::{
 };
 use herdr_remote_chat::launch::{agent_argv, command_of, found_in};
 use herdr_remote_chat::live::{Sizing, Typed, attached, styled_lines};
+use herdr_remote_chat::parsers::Provider;
 use herdr_remote_chat::pictures::Sent;
 use herdr_remote_chat::server::{router, same_origin, shows};
+use herdr_remote_chat::sessions::SessionBinding;
 use herdr_remote_chat::spaces::{Documents, Node, branch_of, spaces_of};
 use herdr_remote_chat::sync::{Position, View, earlier_messages, wait_for_update};
 use http_body_util::BodyExt;
@@ -613,4 +615,29 @@ fn pictures_in_the_output_are_kept() {
     assert_eq!(pictures.all(), format!("{again}{other}").into_bytes());
     pictures.read(b"\x1b_Ga=d,d=I,i=7\x1b\\");
     assert_eq!(pictures.all(), other.as_bytes());
+}
+
+#[test]
+fn a_message_goes_back_to_the_agents_own_session() {
+    let (dir, app) = app();
+    let project = dir.path().join(".claude/projects/-w-proj");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(dir.path().join(".claude/sessions")).unwrap();
+    for id in ["old", "own"] {
+        fs::write(project.join(format!("{id}.jsonl")), "").unwrap();
+    }
+    let mut records = Default::default();
+    apply_event(&mut records, &json!({"seq":1,"terminals":[record("t1", "claude-code", "idle")]}));
+    let terminal = terminals_of(&records).remove(0);
+    let shown = || app.session_of(&terminal).unwrap().path.file_stem().unwrap().to_owned();
+    let old = SessionBinding { provider: Provider::Claude, file_path: project.join("old.jsonl") };
+    app.bind("t1", Some(old)).unwrap();
+
+    // Not known for certain: the choice stays.
+    app.follow_own(&terminal).unwrap();
+    assert_eq!(shown(), "old");
+    fs::write(dir.path().join(".claude/sessions/7.json"), r#"{"sessionId":"own"}"#).unwrap();
+    assert_eq!(shown(), "old");
+    app.follow_own(&terminal).unwrap();
+    assert_eq!(shown(), "own");
 }

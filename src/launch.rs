@@ -2,6 +2,7 @@
 
 use crate::controls::Choice;
 use crate::hc;
+use crate::parsers::Provider;
 use crate::process::Failure;
 use std::time::Duration;
 
@@ -11,6 +12,17 @@ pub const AGENTS: [(&str, &[&str]); 4] =
 
 pub fn command_of(agent: &str) -> Option<&'static [&'static str]> {
     AGENTS.iter().find(|(key, _)| *key == agent).map(|(_, command)| *command)
+}
+
+/// The command that goes on with an earlier session.
+pub fn resume_command(provider: Provider, id: &str) -> Vec<&str> {
+    let (agent, how) = match provider {
+        Provider::Claude => ("claude-code", "--resume"),
+        Provider::Codex => ("codex", "resume"),
+        Provider::Antigravity => ("antigravity", "--conversation"),
+        Provider::Pi => ("pi", "--session"),
+    };
+    command_of(agent).unwrap_or_default().iter().copied().chain([how, id]).collect()
 }
 
 fn powershell() -> String {
@@ -40,7 +52,7 @@ fn here_is_windows(machine: Option<&str>) -> bool {
 
 pub fn agent_argv(command: &[&str], machine: Option<&str>) -> Vec<String> {
     if here_is_windows(machine) {
-        // The commands are ours and hold nothing to quote. `&` finds npm's .cmd files too.
+        // The commands are ours and hold nothing to quote, nor do the ids of sessions. `&` finds npm's .cmd files too.
         return vec![powershell(), "-NoExit".into(), "-Command".into(), format!("& {}", command.join(" "))];
     }
     in_shell(r#""$@"; exec "$0" -li"#, "command $argv[2..]; exec $argv[1] -li", command)

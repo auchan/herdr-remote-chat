@@ -30,6 +30,8 @@ Herdr 装别人的插件时只复制 `mods/<名字>/`，不会运行安装脚本
 
 - 用 Agent 进程本身确定会话：Claude 看 `~/.claude/sessions/<pid>.json`；Antigravity 看进程占用了哪个 `presence/*.lock`；Codex 的日志由后台守护进程占用，所以用终端标题对应 `session_index.jsonl` 里的会话名。
 - 确定不了时，只按同一目录猜测，并在界面上标明。绝不显示其他目录的会话，否则会看着一个 Agent 却把消息发给另一个。
+- 在"选择会话"里选一个会话就是接着聊（`server.rs` 的 `go_on`）：已经在别的终端打开就跳过去；本机 Claude 空闲且在同一文件夹时执行 `/resume <ID>`，等 `sessions/<pid>.json` 换成那个 ID 才算成功；其余的按 ID 用启动命令在新终端里恢复（`launch::resume_command`），因为各家终端里的列表只能按标题选，重名很多。Claude 遇到不存在的 ID 会把 `/resume` 当成普通消息，所以只对有日志的会话发送。Pi（和其他机器上的 Codex）恢复后要等说了话才匹配得上，先手动绑定。
+- 只有当前会话是猜的时候，选择才表示"这个终端用的是它"。这时手动选的会话只用来看：从网页发消息时，如果进程自己能确定会话（Claude、Antigravity），就取消手动选择，否则发出的消息永远不会出现。
 
 ## 同步
 

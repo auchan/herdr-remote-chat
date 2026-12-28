@@ -102,6 +102,62 @@ impl App {
         self.bindings.lock().unwrap().get(address).cloned()
     }
 
+    /// A message goes to the agent's own session, so one chosen by hand to look at gives way to it. The
+    /// choice stays where the agent doesn't tell its session for certain. Blocking.
+    pub fn follow_own(&self, terminal: &Terminal) -> std::io::Result<()> {
+        let provider = terminal.provider.as_deref().and_then(Provider::parse);
+        let (Some(provider), false, Some(_)) = (provider, terminal.remote, self.binding(&terminal.address)) else {
+            return Ok(());
+        };
+        let facts = TerminalFacts {
+            provider,
+            pid: terminal.pid,
+            cwd: &terminal.cwd,
+            title: &terminal.raw_title,
+            since: terminal.created_ms,
+        };
+        if sessions::names_its_own(&self.home, &facts) { self.bind(&terminal.address, None) } else { Ok(()) }
+    }
+
+    /// Whether the agent's session is known, whatever was chosen by hand: then choosing another means to go on
+    /// with that. Otherwise it tells which one this is. Blocking.
+    pub fn knows_session(&self, terminal: &Terminal) -> bool {
+        if terminal.remote {
+            let found = self.remote.found(&terminal.address);
+            return matches!(found, Found::New | Found::Log(SessionMatch { kind: MatchKind::Exact, .. }, _));
+        }
+        let Some(provider) = terminal.provider.as_deref().and_then(Provider::parse) else { return false };
+        let facts = TerminalFacts {
+            provider,
+            pid: terminal.pid,
+            cwd: &terminal.cwd,
+            title: &terminal.raw_title,
+            since: terminal.created_ms,
+        };
+        let exact = sessions::find_session(&self.home, &facts).is_some_and(|s| s.kind == MatchKind::Exact);
+        exact || self.is_new(terminal)
+    }
+
+    /// The terminal on the same machine whose agent has this session open for certain. Blocking.
+    pub fn terminal_with(&self, provider: Provider, log: &Path, beside: &Terminal) -> Option<String> {
+        let machine = |address: &str| address.split_once('/').map(|(machine, _)| machine.to_string());
+        let same = |t: &Terminal| {
+            t.provider.as_deref().and_then(Provider::parse) == Some(provider)
+                && machine(&t.address) == machine(&beside.address)
+        };
+        let terminals: Vec<Terminal> = self.terminals.borrow().terminals.iter().filter(|t| same(t)).cloned().collect();
+        let has_it = |t: &Terminal| {
+            if t.remote {
+                let found = self.remote.found(&t.address);
+                return matches!(found, Found::Log(s, path) if s.kind == MatchKind::Exact && Path::new(&path) == log);
+            }
+            let facts = TerminalFacts { provider, pid: t.pid, cwd: &t.cwd, title: &t.raw_title, since: t.created_ms };
+            sessions::find_session(&self.home, &facts)
+                .is_some_and(|s| s.kind == MatchKind::Exact && sessions::is_same_file(&s.path, log))
+        };
+        terminals.into_iter().find(has_it).map(|t| t.address)
+    }
+
     /// Does file and process lookups: call from a blocking thread.
     pub fn session_of(&self, terminal: &Terminal) -> Option<SessionMatch> {
         const FRESH: Duration = Duration::from_secs(5);

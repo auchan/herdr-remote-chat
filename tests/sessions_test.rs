@@ -1,6 +1,6 @@
 use herdr_remote_chat::parsers::Provider;
 use herdr_remote_chat::sessions::{
-    MatchKind, TerminalFacts, find_session, is_session_log, is_unwritten, list_sessions,
+    MatchKind, TerminalFacts, find_session, folder_of, id_of, is_session_log, is_unwritten, list_sessions,
 };
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -171,4 +171,24 @@ fn pi_is_known_by_its_title_or_by_what_it_wrote() {
         let log = write(home, ".pi/agent/sessions/--F--Work bench--/1_d.jsonl", "", 1);
         assert_eq!(list_sessions(home, Provider::Pi, Some(r"F:\Work bench\"), 9)[0].file_path, log);
     }
+}
+
+#[test]
+fn sessions_are_gone_on_with_by_id_in_their_folder() {
+    let uuid = "01a2bb63-19d2-7ce0-af77-fcf9daefd49f";
+    let id = |provider, path: String| id_of(provider, Path::new(&path));
+    assert_eq!(id(Provider::Claude, format!("/h/.claude/projects/-w/{uuid}.jsonl")).as_deref(), Some(uuid));
+    assert_eq!(id(Provider::Codex, format!("/h/rollout-2026-12-28T14-42-43-{uuid}.jsonl")).as_deref(), Some(uuid));
+    let brain = format!("/h/brain/{uuid}/.system_generated/logs/transcript.jsonl");
+    assert_eq!(id(Provider::Antigravity, brain).as_deref(), Some(uuid));
+    assert_eq!(id(Provider::Pi, format!("/h/2026-12-28T06-42-44-197Z_{uuid}.jsonl")).as_deref(), Some(uuid));
+    // Nothing that a shell would take for more, or a program for an option.
+    for odd in ["a b", "a;b", "$(a)", "-a", ""] {
+        assert_eq!(id(Provider::Claude, format!("/h/.claude/projects/-w/{odd}.jsonl")), None, "{odd}");
+    }
+
+    let log = Path::new("/h/.claude/projects/-w-proj/a.jsonl");
+    assert_eq!(folder_of(Provider::Claude, log, "/w/proj/web/src", "/x"), "/w/proj");
+    assert_eq!(folder_of(Provider::Claude, log, "", "/w/proj"), "/w/proj");
+    assert_eq!(folder_of(Provider::Codex, log, "/w/proj/web", "/x"), "/w/proj/web");
 }

@@ -304,19 +304,20 @@ async fn list_sessions(State(app): Shared, Query(q): Query<Listing>) -> Reply {
     };
     let by_folder = provider != Provider::Antigravity;
     if terminal.remote {
-        let folder = (by_folder && !q.all).then_some(terminal.cwd);
+        let folder = (by_folder && !q.all).then(|| terminal.cwd.clone());
         let scratch = remote::folder(&app.data_dir);
         let sessions = remote::list_sessions(machine_of(&q.address), provider, folder, &scratch).await?;
         let current = if let Found::Log(_, log) = app.remote.found(&q.address) { Some(log) } else { None };
-        return Ok(Json(json!({ "sessions": sessions, "current": current, "byFolder": by_folder })));
+        let goes_on = app.knows_session(&terminal);
+        return Ok(Json(json!({ "sessions": sessions, "current": current, "byFolder": by_folder, "goesOn": goes_on })));
     }
-    let (sessions, current) = blocking(move || {
+    let (sessions, current, goes_on) = blocking(move || {
         let folder = (by_folder && !q.all).then_some(terminal.cwd.as_str());
         let sessions = sessions::list_sessions(&app.home, provider, folder, 200);
-        (sessions, app.session_of(&terminal).map(|s| s.path))
+        (sessions, app.session_of(&terminal).map(|s| s.path), app.knows_session(&terminal))
     })
     .await?;
-    Ok(Json(json!({ "sessions": sessions, "current": current, "byFolder": by_folder })))
+    Ok(Json(json!({ "sessions": sessions, "current": current, "byFolder": by_folder, "goesOn": goes_on })))
 }
 
 #[derive(Deserialize)]
@@ -325,26 +326,91 @@ struct Bind {
     address: String,
     /// None goes back to automatic matching.
     file_path: Option<PathBuf>,
+    /// Where that session was, as the list says.
+    folder: Option<String>,
 }
 
+/// Goes on with the session that was chosen, and answers in which terminal.
 async fn bind(State(app): Shared, Json(body): Json<Bind>) -> Reply {
     let terminal = terminal(&app, &body.address)?;
-    let binding = match body.file_path {
-        None => None,
-        Some(file_path) => {
-            let provider = terminal.provider.as_deref().and_then(Provider::parse);
-            let is_log = |p| match file_path.to_str() {
-                Some(path) if terminal.remote => remote::is_session_log(p, path),
-                _ => sessions::is_session_log(&app.home, p, &file_path),
-            };
-            let provider = provider.filter(|p| is_log(*p)).ok_or_else(|| {
-                ApiError::bad_request("not_a_session", "This is not one of the agent's session files")
-            })?;
-            Some(SessionBinding { provider, file_path })
-        }
+    let Some(log) = body.file_path else {
+        app.bind(&body.address, None)?;
+        return Ok(Json(json!({ "address": body.address })));
     };
-    app.bind(&body.address, binding)?;
-    Ok(Json(json!({ "ok": true })))
+    let provider = terminal.provider.as_deref().and_then(Provider::parse);
+    let is_log = |p| match log.to_str() {
+        Some(path) if terminal.remote => remote::is_session_log(p, path),
+        _ => sessions::is_session_log(&app.home, p, &log),
+    };
+    let provider = provider
+        .filter(|p| is_log(*p))
+        .ok_or_else(|| ApiError::bad_request("not_a_session", "This is not one of the agent's session files"))?;
+    // A page that goes away must not stop it halfway.
+    let task = tokio::spawn(async move {
+        let _hands = app.hand(&terminal.address).await;
+        let address = go_on(&app, &terminal, provider, log, body.folder.unwrap_or_default()).await?;
+        Ok(Json(json!({ "address": address })))
+    });
+    task.await.map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "failed", e.to_string()))?
+}
+
+async fn go_on(
+    app: &Arc<App>,
+    terminal: &Terminal,
+    provider: Provider,
+    log: PathBuf,
+    folder: String,
+) -> Result<String, ApiError> {
+    let address = &terminal.address;
+    let (known, open) = {
+        let (app, terminal, log) = (app.clone(), terminal.clone(), log.clone());
+        blocking(move || (app.knows_session(&terminal), app.terminal_with(provider, &log, &terminal))).await?
+    };
+    if !known {
+        // Which one this is could only be guessed, and now we are told.
+        app.bind(address, Some(SessionBinding { provider, file_path: log }))?;
+        return Ok(address.clone());
+    }
+    if let Some(open) = open {
+        app.bind(&open, None)?;
+        return Ok(open);
+    }
+    let id = sessions::id_of(provider, &log)
+        .ok_or_else(|| ApiError::bad_request("not_a_session", "This is not one of the agent's session files"))?;
+    let folder = sessions::folder_of(provider, &log, &folder, &terminal.cwd);
+    let here = sessions::normalize_path(&folder) == sessions::normalize_path(&terminal.cwd);
+    if provider == Provider::Claude && !terminal.remote && here && free(app, address).is_ok() {
+        resume_here(app, address, &id).await?;
+        return Ok(address.clone());
+    }
+    // Others only have lists to choose from by title, which many sessions share.
+    let machine = terminal.remote.then(|| machine_of(address).to_string());
+    can_open(machine.as_deref(), &folder).await?;
+    let space = terminal.space.as_deref().map(|space| bare_space(space, machine.as_deref()));
+    let argv = launch::agent_argv(&launch::resume_command(provider, &id), machine.as_deref());
+    let started = start_in(&argv, machine.as_deref(), &folder, &space.unwrap_or_else(new_space)).await?;
+    // Until something is said there, these can't be matched.
+    if provider == Provider::Pi || provider == Provider::Codex && terminal.remote {
+        app.bind(&started, Some(SessionBinding { provider, file_path: log }))?;
+    }
+    Ok(started)
+}
+
+/// Has the Claude in a terminal change to another session of its folder.
+async fn resume_here(app: &App, address: &str, id: &str) -> Result<(), ApiError> {
+    let _typing = app.hold_typing(address).await;
+    Hand { provider: Provider::Claude, address }.leave().await;
+    hc::send_text(address, &format!("/resume {id}")).await?;
+    let started = Instant::now();
+    let session = |t: Terminal| t.pid.and_then(|pid| sessions::claude_session_id(&app.home, pid));
+    while session(terminal(app, address)?).as_deref() != Some(id) {
+        if started.elapsed() > Duration::from_secs(15) {
+            let message = "The agent has not switched to this session. Check its terminal: it may be asking something.";
+            return Err(ApiError::new(StatusCode::BAD_GATEWAY, "not_resumed", message));
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    Ok(app.bind(address, None)?)
 }
 
 #[derive(Deserialize)]
@@ -375,6 +441,8 @@ async fn send(State(app): Shared, Json(body): Json<Outgoing>) -> Reply {
     let _hands = app.hand(&body.address).await;
     let typing = app.hold_typing(&body.address).await;
     let terminal = terminal(&app, &body.address)?;
+    let (own, of) = (app.clone(), terminal.clone());
+    let _ = tokio::task::spawn_blocking(move || own.follow_own(&of)).await;
     // A menu left open takes the message for its keys. While a person is asked something, `hc` refuses.
     let provider = terminal.provider.as_deref().and_then(Provider::parse);
     if let Some(provider) = provider
@@ -722,33 +790,44 @@ async fn start_terminal(State(app): Shared, Json(body): Json<NewTerminal>) -> Re
         Some(id) => {
             let known = app.terminals.borrow().spaces.iter().find(|s| s.id == id).cloned();
             let space = known.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no_space", "This space is gone"))?;
-            let id = space
-                .machine
-                .as_ref()
-                .and_then(|m| id.strip_prefix(&format!("{m}/")).map(str::to_string))
-                .unwrap_or(id);
-            (id, space.machine, space.folder)
+            (bare_space(&id, space.machine.as_deref()), space.machine, space.folder)
         }
         None => {
             valid_machine(body.machine.as_deref())?;
             let folder = body.folder.unwrap_or_default().trim().to_string();
-            if body.machine.is_some() && !folder.starts_with('/') {
-                return Err(ApiError::bad_request("bad_folder", "This folder cannot be opened"));
-            }
-            (format!("sp{:032x}", rand::random::<u128>()), body.machine, folder)
+            can_open(body.machine.as_deref(), &folder).await?;
+            (new_space(), body.machine, folder)
         }
     };
     if machine.is_none() {
-        let path = PathBuf::from(&folder);
-        if !blocking(move || path.is_absolute() && path.is_dir()).await? {
-            return Err(ApiError::bad_request("bad_folder", "This folder cannot be opened"));
-        }
+        can_open(None, &folder).await?;
     }
     let argv = command.map(|c| launch::agent_argv(c, machine.as_deref())).unwrap_or_default();
-    let address = hc::start(&argv, machine.as_deref(), &folder, &id).await?;
-    let address =
-        if address.contains('/') { address } else { spaces::qualify(&address, machine.as_deref().unwrap_or("")) };
+    let address = start_in(&argv, machine.as_deref(), &folder, &id).await?;
     Ok(Json(json!({ "address": address })))
+}
+
+fn new_space() -> String {
+    format!("sp{:032x}", rand::random::<u128>())
+}
+
+/// A space's id as its own machine has it.
+fn bare_space(id: &str, machine: Option<&str>) -> String {
+    machine.and_then(|m| id.strip_prefix(m)?.strip_prefix('/')).unwrap_or(id).to_string()
+}
+
+async fn can_open(machine: Option<&str>, folder: &str) -> Result<(), ApiError> {
+    let path = PathBuf::from(folder);
+    let fine = match machine {
+        Some(_) => folder.starts_with('/'),
+        None => blocking(move || path.is_absolute() && path.is_dir()).await?,
+    };
+    if fine { Ok(()) } else { Err(ApiError::bad_request("bad_folder", "This folder cannot be opened")) }
+}
+
+async fn start_in(argv: &[String], machine: Option<&str>, folder: &str, space: &str) -> Result<String, ApiError> {
+    let address = hc::start(argv, machine, folder, space).await?;
+    Ok(if address.contains('/') { address } else { spaces::qualify(&address, machine.unwrap_or("")) })
 }
 
 async fn access_settings(State(app): Shared) -> Json<Value> {

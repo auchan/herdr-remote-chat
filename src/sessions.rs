@@ -94,13 +94,49 @@ pub fn find_session(home: &Path, facts: &TerminalFacts) -> Option<SessionMatch> 
     }
 }
 
+/// The agent's process itself tells its session, whether or not that has a log yet.
+pub fn names_its_own(home: &Path, facts: &TerminalFacts) -> bool {
+    match facts.provider {
+        Provider::Claude => facts.pid.is_some_and(|pid| claude_session_id(home, pid).is_some()),
+        Provider::Antigravity => find_session(home, facts).is_some(),
+        // By its title at best, which another session may have too.
+        Provider::Codex | Provider::Pi => false,
+    }
+}
+
+/// The id by which an agent goes on with a session, from the path of its log.
+pub fn id_of(provider: Provider, log: &Path) -> Option<String> {
+    let stem = log.file_stem()?.to_str()?;
+    let id = match provider {
+        Provider::Claude => stem,
+        // After the time.
+        Provider::Codex => stem.get(stem.len().checked_sub(36)?..)?,
+        Provider::Antigravity => log.ancestors().nth(3).map(file_name)?,
+        Provider::Pi => stem.split_once('_')?.1,
+    };
+    // It becomes part of a command.
+    let plain = id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    plain.then(|| id.to_string())
+}
+
+/// Where to go on with a session, given a folder it was in. Claude finds it only in the one it was
+/// started in, while its log also tells of those it went to from there.
+pub fn folder_of(provider: Provider, log: &Path, seen: &str, cwd: &str) -> String {
+    let project = log.parent().map(file_name).unwrap_or("");
+    let is_it = |folder: &&str| encode_claude_project_dir(folder) == project;
+    let above = || Path::new(seen).ancestors().filter_map(Path::to_str);
+    let found = (provider == Provider::Claude).then(|| above().chain([cwd]).find(is_it)).flatten();
+    found.unwrap_or(if seen.is_empty() { cwd } else { seen }).to_string()
+}
+
 /// The agent's process names a session it hasn't written down yet, as after `/clear`.
 pub fn is_unwritten(home: &Path, facts: &TerminalFacts) -> bool {
     let id = facts.pid.filter(|_| facts.provider == Provider::Claude).and_then(|pid| claude_session_id(home, pid));
     id.is_some_and(|id| claude_log(home, &id).is_none())
 }
 
-fn claude_session_id(home: &Path, pid: u32) -> Option<String> {
+pub fn claude_session_id(home: &Path, pid: u32) -> Option<String> {
     let raw = fs::read(home.join(format!(".claude/sessions/{pid}.json"))).ok()?;
     let id = str_at(&serde_json::from_slice(&raw).ok()?, "sessionId").to_string();
     (!id.is_empty()).then_some(id)
@@ -326,6 +362,10 @@ pub fn is_session_log(home: &Path, provider: Provider, path: &Path) -> bool {
         return false;
     };
     path.starts_with(root) && path.is_file() && path.extension().is_some_and(|e| e == "jsonl")
+}
+
+pub fn is_same_file(a: &Path, b: &Path) -> bool {
+    a == b || a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
 }
 
 pub fn normalize_path(path: &str) -> String {

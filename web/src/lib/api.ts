@@ -49,8 +49,9 @@ export const api = {
   history: (address: string, before: number, epoch: string) =>
     get<{ messages: Message[]; more: boolean }>("/api/history", { address, before: String(before), epoch }),
   sessions: (address: string, all: boolean) =>
-    get<{ sessions: SessionSummary[]; current: string | null; byFolder?: boolean }>("/api/sessions", { address, all: String(all) }),
-  bind: (address: string, filePath: string | null) => post("/api/bind", { address, filePath }),
+    get<{ sessions: SessionSummary[]; current: string | null; byFolder?: boolean; goesOn?: boolean }>("/api/sessions", { address, all: String(all) }),
+  /** Answers with the terminal that has the session now. */
+  bind: (address: string, filePath: string | null, folder?: string) => post<{ address: string }>("/api/bind", { address, filePath, folder }),
   send: (address: string, text: string, pictures: string[] = []) => post("/api/send", { address, text, pictures }),
   putPicture: (address: string, picture: Blob) => post<{ path: string }>(`/api/pictures?${new URLSearchParams({ address })}`, picture),
   keys: (address: string, keys: string[], expect: string[] = []) => post("/api/keys", { address, keys, expect }),
