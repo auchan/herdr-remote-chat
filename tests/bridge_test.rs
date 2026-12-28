@@ -5,6 +5,7 @@ use herdr_remote_chat::access::{LogLine, read_log_line};
 use herdr_remote_chat::app::App;
 use herdr_remote_chat::auth::Pairing;
 use herdr_remote_chat::config::{Config, valid_public_url};
+use herdr_remote_chat::graphics::Pictures;
 use herdr_remote_chat::hc::{
     Applied, Snapshot, apply_event, is_valid_address, machines_from, terminal_from, terminals_of,
 };
@@ -592,4 +593,24 @@ fn an_agent_that_left_something_running_is_free() {
     assert!(!busy("working", "1 shell still running") && !busy("working", "2 shells, 1 agent still running"));
     assert!(busy("working", "Running npm test") && busy("working", "Checking 3/4: is it still running"));
     assert!(busy("blocked", "1 shell still running") && !busy("idle", ""));
+}
+
+#[test]
+fn pictures_in_the_output_are_kept() {
+    let first = "\x1b_Ga=T,U=1,i=7,m=1;AAAA\x1b\\\x1b_Gm=0;BB==\x1b\\\x1b_Ga=p,U=1,i=7,c=2,r=1\x1b\\";
+    let output = format!("text{first}more\x1b[0m");
+    // However the output is cut.
+    for size in 1..output.len() {
+        let mut pictures = Pictures::default();
+        output.as_bytes().chunks(size).for_each(|part| pictures.read(part));
+        assert_eq!(String::from_utf8(pictures.all()).unwrap(), first, "in parts of {size}");
+    }
+    let mut pictures = Pictures::default();
+    pictures.read(output.as_bytes());
+    let again = "\x1b_Ga=T,U=1,i=7;CCCC\x1b\\";
+    let other = "\x1b_Ga=T,U=1,i=8;DDDD\x1b\\";
+    pictures.read(format!("{again}{other}").as_bytes());
+    assert_eq!(pictures.all(), format!("{again}{other}").into_bytes());
+    pictures.read(b"\x1b_Ga=d,d=I,i=7\x1b\\");
+    assert_eq!(pictures.all(), other.as_bytes());
 }

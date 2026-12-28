@@ -2,6 +2,7 @@ use crate::access::Access;
 use crate::auth::{Pairing, new_secret};
 use crate::config::{Config, write_private};
 use crate::controls::{self, Choice, Settings};
+use crate::graphics::Graphics;
 use crate::hc::{Snapshot, Terminal};
 use crate::parsers::{Provider, SessionReader};
 use crate::remote::{Followers, Found};
@@ -37,6 +38,8 @@ pub struct App {
     pub choices: Mutex<HashMap<String, (Instant, Vec<Choice>)>>,
     /// Conversations on other machines.
     pub remote: Followers,
+    /// Pictures shown in terminals.
+    pub graphics: Graphics,
     /// Context windows by model, as the agents gave them.
     windows: Mutex<HashMap<String, u64>>,
 }
@@ -74,6 +77,7 @@ impl App {
             hands: Mutex::default(),
             choices: Mutex::default(),
             remote: Followers::default(),
+            graphics: Graphics::default(),
             windows: Mutex::new(read_json(&data_dir.join("windows.json"))),
         })
     }

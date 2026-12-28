@@ -2,7 +2,7 @@ use herdr_remote_chat::app::App;
 use herdr_remote_chat::auth::load_or_create_token;
 use herdr_remote_chat::config::{AccessMode, Config};
 use herdr_remote_chat::runtime::{self, DEFAULT_PORT, Hold, Runtime};
-use herdr_remote_chat::{hc, remote, server};
+use herdr_remote_chat::{graphics, hc, remote, server};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
@@ -75,6 +75,7 @@ async fn run() -> Result<(), String> {
     let runtime = Runtime { url: url.clone(), pid: std::process::id(), key: app.key.clone(), error: None };
     hold.write(&runtime).map_err(|e| format!("cannot write to {}: {e}", data_dir.display()))?;
     tokio::spawn(hc::watch_terminals(app.terminals.clone(), app.home.clone()));
+    tokio::spawn(graphics::watch(app.clone()));
     if config.auto_start && config.access_mode != AccessMode::Off {
         let app = app.clone();
         tokio::spawn(async move { app.access.start(&config).await });

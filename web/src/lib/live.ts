@@ -3,13 +3,15 @@
 export interface LiveEvents {
   /** The program's output. Call `drawn` once it is on screen, which lets more come. */
   onOutput: (bytes: Uint8Array, first: boolean, drawn: () => void) => void;
+  /** Pictures the program sent before, which it won't send again. */
+  onPictures: (bytes: Uint8Array) => void;
   onSize: (cols: number, rows: number) => void;
   /** What was typed waited too long for something else to be entered, and was thrown away. */
   onLost: () => void;
   onState: (state: "connecting" | "open" | "ended" | "failed") => void;
 }
 
-const [OUTPUT, SIZE] = [0, 3];
+const [OUTPUT, SIZE, PICTURES] = [0, 3, 4];
 /** Without a single byte in so many tries, something on the way doesn't let it through. */
 const TRIES = 3;
 
@@ -68,6 +70,8 @@ export class LiveConnection {
         // Another size means that someone elsewhere took over: a broken connection is no reason to take it back.
         this.fitting = cols === this.fits?.[0] && rows === this.fits[1];
         this.events.onSize(cols, rows);
+      } else if (bytes[0] === PICTURES) {
+        this.events.onPictures(body);
       } else if (bytes[0] === OUTPUT) {
         this.events.onOutput(body, first, () => this.socket === socket && this.say({ ack: body.length }));
         if (first) this.events.onState("open");

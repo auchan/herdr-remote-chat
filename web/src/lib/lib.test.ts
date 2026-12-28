@@ -10,6 +10,7 @@ import {
 
 const ONE_PANE: Layout = { id: 1, address: null };
 import { findPrompt } from "./prompt";
+import { blanked, readCommand, tileOf } from "./placed";
 import { sameMessage, countDiff, mergeMessages, summarize, toTurns } from "./turns";
 import type { Message, Space, Terminal, ToolCall } from "./types";
 
@@ -315,4 +316,19 @@ test("what is started for an empty pane goes there", () => {
   expect(fillPane(addTab(space, "b"), "b", "", into).tabs.map(openAddresses)).toEqual([["a", "b"]]);
   // Taken in the meantime.
   expect(fillPane(filled, "c", "", into).tabs.map(openAddresses)).toEqual([["a", "b"], ["c"]]);
+});
+
+test("characters stand for the cells of a picture", () => {
+  const at = (marks: string) => blanked(`\u{10eeee}${marks}`);
+  expect(tileOf("a", 7, null)).toBeNull();
+  expect(tileOf(" ", 7, null)).toBeNull();
+  // Row 1, column 2, as Claude Code writes them.
+  const tile = tileOf(at("\u030d\u030e"), 0xd9e5bc, null);
+  expect(tile).toEqual({ id: 0xd9e5bc, row: 1, col: 2 });
+  // Without marks it goes on from the one before, unless that is of another picture.
+  expect(tileOf(at(""), 0xd9e5bc, tile)).toEqual({ id: 0xd9e5bc, row: 1, col: 3 });
+  expect(tileOf(at(""), 5, tile)).toEqual({ id: 5, row: 0, col: 0 });
+  expect(tileOf(at("\u0305\u0305\u030e"), 5, null)?.id).toBe(2 * 2 ** 24 + 5);
+  expect(blanked("a\u{10eeee}\u0305|e\u0301")).toBe(`a${at("\u0305")}|e\u0301`);
+  expect(readCommand("a=T,U=1,i=7;abc=")).toEqual([{ a: "T", U: "1", i: "7" }, "abc="]);
 });

@@ -7,6 +7,7 @@ import { Scaling } from "lucide-react";
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { w } from "../lib/i18n";
 import { isTyping, LiveConnection, sequenceOf } from "../lib/live";
+import { PlacedPictures } from "../lib/placed";
 import { pastedPictures, upload } from "../lib/upload";
 import { type Look, themeOf, touch, useLook } from "../lib/look";
 import { Spinner } from "./ui";
@@ -60,7 +61,7 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
   const look = useLook();
   const box = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
-  const live = useRef<{ term: Emulator; link: LiveConnection | null; layOut: () => void } | null>(null);
+  const live = useRef<{ term: Emulator; placed: PlacedPictures; link: LiveConnection | null; layOut: () => void } | null>(null);
   const [state, setState] = useState<"connecting" | "open" | "ended" | "failed">("connecting");
   const [foreign, setForeign] = useState(false);
   const [lost, setLost] = useState(0);
@@ -86,6 +87,7 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
     term.loadAddon(new ImageAddon());
+    const placed = new PlacedPictures(term);
     // Phones are spared the graphics processor; there, and without WebGL, it is drawn as ordinary text.
     if (!touch.matches) {
       try {
@@ -161,26 +163,28 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
       const next = term.cols <= fits[0] && term.rows <= fits[1] ? wanted : Math.max(MIN_FONT, Math.min(wanted, Math.floor(now * share * 5) / 5));
       if (next !== now && passes) again(next);
     };
-    live.current = { term, link: null, layOut };
+    live.current = { term, placed, link: null, layOut };
     const watcher = new ResizeObserver(() => requestAnimationFrame(() => layOut()));
     watcher.observe(box.current!);
     return () => {
       watcher.disconnect();
       place.removeEventListener("paste", paste, true);
       live.current = null;
+      placed.dispose();
       term.dispose();
     };
   }, [address]);
 
   useEffect(() => {
     if (!shown || !live.current) return;
-    const { term, layOut } = live.current;
+    const { term, placed, layOut } = live.current;
     const link = new LiveConnection(address, {
       onState: (next) => (next === "failed" ? fail.current() : setState(next)),
       onOutput: (bytes, first, drawn) => {
         if (first) term.reset();
-        term.write(bytes, drawn);
+        term.write(placed.read(bytes, first), drawn);
       },
+      onPictures: (bytes) => placed.learn(bytes),
       onLost: () => setLost((n) => n + 1),
       // In its turn: what came before is still for the old size.
       onSize: (cols, rows) => term.write("", () => {

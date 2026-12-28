@@ -4,6 +4,7 @@ pub mod assets;
 pub mod auth;
 pub mod config;
 pub mod controls;
+pub mod graphics;
 pub mod hc;
 pub mod launch;
 pub mod live;

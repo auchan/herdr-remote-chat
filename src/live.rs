@@ -20,14 +20,16 @@ use tokio::process::{Child, ChildStdin};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, timeout};
 
-const DATA: u8 = 0;
-const CREDIT: u8 = 1;
-const CLOSE: u8 = 2;
+pub(crate) const DATA: u8 = 0;
+pub(crate) const CREDIT: u8 = 1;
+pub(crate) const CLOSE: u8 = 2;
 const RESIZE: u8 = 3;
+/// Only to the page: pictures the terminal was sent before.
+const PICTURES: u8 = 4;
 /// Typing that no person did: it leaves no draft to wait for, and the size alone.
 const AUTOMATIC: u8 = 6;
 /// Channel 0 carries the calls and their answers.
-const CALLS: u32 = 0;
+pub(crate) const CALLS: u32 = 0;
 const MAX_FRAME: usize = 64 << 20;
 const HELLO: Duration = Duration::from_secs(8);
 /// Tunnels drop a connection that says nothing for about 100 seconds.
@@ -36,10 +38,10 @@ const HISTORY: u32 = 1000;
 
 type Size = (u16, u16);
 
-struct Frame {
-    channel: u32,
-    kind: u8,
-    payload: Vec<u8>,
+pub(crate) struct Frame {
+    pub channel: u32,
+    pub kind: u8,
+    pub payload: Vec<u8>,
 }
 
 async fn read_frame(from: &mut (impl AsyncRead + Unpin)) -> Option<Frame> {
@@ -56,14 +58,14 @@ async fn read_frame(from: &mut (impl AsyncRead + Unpin)) -> Option<Frame> {
 }
 
 /// A framed connection to herdr-core. It ends when dropped.
-struct Core {
+pub(crate) struct Core {
     _process: Child,
     stdin: ChildStdin,
-    frames: mpsc::Receiver<Frame>,
+    pub frames: mpsc::Receiver<Frame>,
 }
 
 impl Core {
-    async fn connect() -> Result<Self, String> {
+    pub async fn connect() -> Result<Self, String> {
         let failed = |e: std::io::Error| format!("cannot reach herdr-core: {e}");
         let mut process = hc::command()
             .arg("connect")
@@ -97,7 +99,7 @@ impl Core {
         Ok(Self { _process: process, stdin, frames })
     }
 
-    async fn send(&mut self, channel: u32, kind: u8, payload: &[u8]) -> Result<(), String> {
+    pub async fn send(&mut self, channel: u32, kind: u8, payload: &[u8]) -> Result<(), String> {
         let mut frame = channel.to_le_bytes().to_vec();
         frame.push(kind);
         frame.extend((payload.len() as u32).to_le_bytes());
@@ -105,7 +107,7 @@ impl Core {
         self.stdin.write_all(&frame).await.map_err(|_| "lost herdr-core".into())
     }
 
-    async fn attach(&mut self, id: u64, mut params: Value, address: &str) -> Result<(), String> {
+    pub async fn attach(&mut self, id: u64, mut params: Value, address: &str) -> Result<(), String> {
         params["terminal"] = address.into();
         let call = json!({"jsonrpc": "2.0", "id": id, "method": "terminal.attach", "params": params});
         self.send(CALLS, DATA, call.to_string().as_bytes()).await
@@ -316,6 +318,10 @@ async fn follow(
                     };
                     if answer["id"] == WATCH {
                         watching = Some(opened as u32);
+                        let pictures = app.graphics.of(address);
+                        if !pictures.is_empty() {
+                            tell(PICTURES, &pictures)?;
+                        }
                     } else {
                         typing = Some(opened as u32);
                         // It may have had our size already, and then won't say so again.
