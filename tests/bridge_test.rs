@@ -641,3 +641,20 @@ fn a_message_goes_back_to_the_agents_own_session() {
     app.follow_own(&terminal).unwrap();
     assert_eq!(shown(), "own");
 }
+
+#[test]
+fn claudes_suggested_reply_is_read_from_its_input() {
+    use herdr_remote_chat::controls::suggestion;
+    let rule = "\x1b[0m\x1b[38;2;136;136;136m──────\x1b[0m";
+    let sent = "\x1b[38;2;168;168;168m❯ \x1b[0mhello";
+    let screen = |input: &str| format!("{sent}\n\n{rule}\n❯\u{a0}{input}\n{rule}\n  \x1b[2mctx 11%\x1b[0m");
+    let read = |input: &str| suggestion(&screen(input));
+    assert_eq!(read("\x1b[0m\x1b[2myes, save it\x1b[0m").as_deref(), Some("yes, save it"));
+    assert_eq!(read("\x1b[7m试\x1b[0m\x1b[2m过没问题\x1b[0m").as_deref(), Some("试过没问题"));
+    assert_eq!(read("\x1b[2mrun the\x1b[0m\n  \x1b[2mtests\x1b[0m").as_deref(), Some("run the tests"));
+    assert_eq!(read("\x1b[2m先提\x1b[0m\n  \x1b[2m交\x1b[0m").as_deref(), Some("先提交"));
+    assert_eq!(read("\x1b[0m\x1b[2mTry \"edit <filepath> to…\"\x1b[0m"), None);
+    for typed in ["", "hi", "h", "\x1b[38;2;1;2;3mhi\x1b[0m"] {
+        assert_eq!(read(typed), None, "{typed:?}");
+    }
+}

@@ -166,6 +166,59 @@ pub fn on_screen(provider: Provider, screen: &str) -> Settings {
     found
 }
 
+/// The reply Claude Code proposes in its empty input, from a screen with its colors: there it is faint, while
+/// what a person has typed is not.
+pub fn suggestion(screen: &str) -> Option<String> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let at = lines.iter().rposition(|l| plain_text(l).starts_with("❯\u{a0}"))?;
+    let mut said = String::new();
+    let mut faint = false;
+    for (i, line) in lines[at..].iter().enumerate() {
+        let plain = plain_text(line);
+        if plain.starts_with('─') {
+            break;
+        }
+        let mut row = String::new();
+        // The cursor may stand on the first letter, which then isn't faint.
+        let mut bright = 0;
+        let mut rest = *line;
+        while let Some(c) = rest.chars().next() {
+            if let Some((code, after)) = rest.strip_prefix("\x1b[").and_then(|r| r.split_once('m')) {
+                let codes: Vec<&str> = code.split(';').collect();
+                // In a color, 2 means something else.
+                match codes[..] {
+                    [.., "38" | "48", "2", _, _, _] | [.., "38" | "48", "5", _] => {}
+                    _ if codes.contains(&"2") => faint = true,
+                    _ if codes.iter().any(|c| matches!(*c, "" | "0" | "22")) => faint = false,
+                    _ => {}
+                }
+                rest = after;
+                continue;
+            }
+            bright += usize::from(!faint && !c.is_whitespace() && c != '❯');
+            row.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+        if bright > usize::from(i == 0) {
+            return None;
+        }
+        let row = row.trim_start_matches('❯').trim();
+        // Only words that have spaces between them lost one where the line broke.
+        if said.ends_with(|c: char| c.is_ascii()) && row.starts_with(|c: char| c.is_ascii()) {
+            said.push(' ');
+        }
+        said.push_str(row);
+    }
+    // One letter could be typed. "Try …" is what a new session shows.
+    (said.chars().count() > 1 && !said.starts_with("Try \"")).then_some(said)
+}
+
+fn plain_text(line: &str) -> String {
+    let mut parts = line.split("\x1b[");
+    let first = parts.next().unwrap_or("").to_string();
+    parts.fold(first, |text, part| text + part.split_once('m').map_or("", |(_, after)| after))
+}
+
 /// Status lines are people's own; many name the context and give a percentage.
 fn context_percent(line: &str) -> Option<u64> {
     let lower = line.to_lowercase();

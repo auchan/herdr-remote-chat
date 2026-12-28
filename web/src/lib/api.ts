@@ -50,6 +50,8 @@ export const api = {
     get<{ messages: Message[]; more: boolean }>("/api/history", { address, before: String(before), epoch }),
   sessions: (address: string, all: boolean) =>
     get<{ sessions: SessionSummary[]; current: string | null; byFolder?: boolean; goesOn?: boolean }>("/api/sessions", { address, all: String(all) }),
+  /** The reply the agent proposes. */
+  suggestion: (address: string) => get<{ text: string | null }>("/api/suggestion", { address }),
   /** Answers with the terminal that has the session now. */
   bind: (address: string, filePath: string | null, folder?: string) => post<{ address: string }>("/api/bind", { address, filePath, folder }),
   send: (address: string, text: string, pictures: string[] = []) => post("/api/send", { address, text, pictures }),

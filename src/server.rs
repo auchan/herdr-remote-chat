@@ -85,6 +85,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/end", post(end))
         .route("/api/seen", post(seen))
         .route("/api/controls", get(controls_of).post(set_control))
+        .route("/api/suggestion", get(suggestion))
         .route("/api/controls/choices", get(choices))
         .route("/api/controls/window", post(learn_window))
         .route("/api/agents", get(agents))
@@ -591,6 +592,16 @@ async fn settings_of(app: &Arc<App>, terminal: Terminal, provider: Provider) -> 
 async fn controls_of(State(app): Shared, Query(q): Query<Target>) -> Result<Json<Settings>, ApiError> {
     let (terminal, provider) = agent(&app, &q.address)?;
     Ok(Json(settings_of(&app, terminal, provider).await?))
+}
+
+/// The reply the agent proposes, if any.
+async fn suggestion(State(app): Shared, Query(q): Query<Target>) -> Reply {
+    let (terminal, provider) = agent(&app, &q.address)?;
+    let mut found = None;
+    if provider == Provider::Claude && !terminal.is_busy() {
+        found = live::read_styled(&terminal.address, 0).await.ok().and_then(|screen| controls::suggestion(&screen));
+    }
+    Ok(Json(json!({ "text": found })))
 }
 
 /// Menus only open while an agent waits for a message.
