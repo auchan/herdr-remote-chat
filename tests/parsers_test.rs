@@ -89,6 +89,19 @@ fn claude_edits_become_diffs() {
 }
 
 #[test]
+fn claude_edits_show_where_in_the_file_they_were() {
+    let edit = json!({"file_path":"a.rs","old_string":"1","new_string":"2"});
+    let mut result = claude_result("e", "updated", false);
+    result["toolUseResult"] = json!({"structuredPatch":[
+        {"oldStart":7,"oldLines":2,"newStart":7,"newLines":2,"lines":[" a","-1","+2"]},
+        {"oldStart":20,"oldLines":1,"newStart":20,"newLines":1,"lines":["-1","+2"]}]});
+    let messages = parse(Provider::Claude, &[claude_tool("e", "Edit", edit), result]);
+    let tool = &messages[0].tools[0];
+    assert_eq!(tool.diff.as_deref(), Some("@@ -7,2 +7,2 @@\n a\n-1\n+2\n@@ -20,1 +20,1 @@\n-1\n+2"));
+    assert_eq!(tool.output.as_deref(), Some("updated"));
+}
+
+#[test]
 fn codex_pairs_results_and_hides_injected_context() {
     let item = |payload: serde_json::Value| json!({"type":"response_item","payload":payload});
     let messages = parse(
@@ -372,7 +385,14 @@ fn pi_sessions_are_read() {
     assert_eq!(texts, ["看图", "", "Error: WebSocket error", "/skill:tidy src"]);
     assert!(pictures::load(Provider::Pi, &path, &messages[0].images[0]).is_some());
     let tools: Vec<_> = messages[1].tools.iter().map(|t| (t.kind, t.target.as_str(), t.diff.as_deref())).collect();
-    assert_eq!(tools, [("edit", "a.rs", Some("-one\n+two")), ("edit", "b.rs", Some("+new")), ("command", "ls", None)]);
+    assert_eq!(
+        tools,
+        [
+            ("edit", "a.rs", Some("-one\n+two")),
+            ("edit", "b.rs", Some("@@ -0,0 +1,1 @@\n+new")),
+            ("command", "ls", None)
+        ]
+    );
     assert!(messages[1].tools[2].is_error && messages[1].thinking == "想一下");
 }
 

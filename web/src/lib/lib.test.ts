@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { parseAnsi, plainText } from "./ansi";
+import { markRows, readDiff, splitMarkup } from "./diff";
 import { markOf, tidyPath } from "./format";
 import { describe, en, locale, setLanguage, w, wordsFor, zh } from "./i18n";
 import { isTyping, sequenceOf } from "./live";
@@ -50,6 +51,23 @@ test("updates replace, append, and ignore history that is not loaded", () => {
 });
 
 test("diff counts", () => expect(countDiff(" a\n-b\n+c\n+d")).toEqual({ added: 2, removed: 1 }));
+
+test("a diff is read with its line numbers", () => {
+  const rows = (diff: string) => readDiff(diff).map((r) => [r.kind, r.text, r.number]);
+  expect(rows("@@ -7,3 +7,3 @@\n a\n-b\n+c\n@@ -20,1 +20,1 @@\n+++x")).toEqual([
+    ["same", "a", 7], ["del", "b", 8], ["add", "c", 8], ["gap", "", undefined], ["add", "++x", 20],
+  ]);
+  expect(rows(" a\n-b")).toEqual([["same", "a", undefined], ["del", "b", undefined]]);
+  expect(rows("*** Begin Patch\n*** Update File: a.py\n@@ def f():\n-x\n*** Add File: b.py\n+y\n*** End Patch")).toEqual([
+    ["file", "a.py", undefined], ["gap", "def f():", undefined], ["del", "x", undefined], ["file", "b.py", undefined], ["add", "y", 1],
+  ]);
+});
+
+test("each row of a diff gets its own markup", () => {
+  expect(splitMarkup('<span class="c">a\nb</span>c')).toEqual(['<span class="c">a</span>', '<span class="c">b</span>c']);
+  const marked = markRows(readDiff(" a\n-b\n+c\n@@\n d"), "x.ts", (code, language) => code.replace(/^/gm, `${language}:`));
+  expect(marked).toEqual(["ts:a", "ts:b", "ts:c", null, "ts:d"]);
+});
 
 test("reads a permission menu", () => {
   const screen = [

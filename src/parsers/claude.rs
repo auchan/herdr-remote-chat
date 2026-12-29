@@ -1,6 +1,6 @@
 //! `~/.claude/projects/<project>/<session>.jsonl`
 
-use super::tool::describe;
+use super::tool::{describe, noted_diff};
 use super::{ChatMessage, MAX_TEXT, MAX_THINKING, Role, Transcript, clip_text, opt_string, str_at};
 use crate::controls::{Settings, mode_id};
 use crate::pictures::Picture;
@@ -25,7 +25,14 @@ pub fn apply(out: &mut Transcript, id: u64, record: &Value) {
         return;
     };
     match str_at(record, "type") {
-        "user" => apply_user(out, ChatMessage::new(id, Role::User, timestamp), content),
+        "user" => {
+            // Before the result, which marks the message as changed.
+            if let Some(diff) = record.get("toolUseResult").and_then(noted_diff) {
+                let edit = content.as_array().into_iter().flatten().find(|b| str_at(b, "type") == "tool_result");
+                out.note_diff(edit.map_or("", |b| str_at(b, "tool_use_id")), diff);
+            }
+            apply_user(out, ChatMessage::new(id, Role::User, timestamp), content);
+        }
         "assistant" => {
             let mut message = ChatMessage::new(id, Role::Assistant, timestamp);
             message.model = record

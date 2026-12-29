@@ -116,9 +116,27 @@ fn diff_of(args: &Value) -> Option<String> {
         return (!hunks.is_empty()).then(|| hunks.join("\n@@\n"));
     }
     if text(["file_path", "Path", "path"]).is_some() {
-        return args.get("content").or(args.get("Content")).and_then(Value::as_str).map(|c| prefixed("+", c.lines()));
+        return args.get("content").or(args.get("Content")).and_then(Value::as_str).map(|c| {
+            let lines = c.lines().count();
+            format!("@@ -0,0 +1,{lines} @@\n{}", prefixed("+", c.lines()))
+        });
     }
     None
+}
+
+/// What Claude Code notes with the result of an edit: where in the file it was, with the lines around it.
+pub fn noted_diff(result: &Value) -> Option<String> {
+    let hunks = result.get("structuredPatch")?.as_array()?;
+    let hunks: Vec<String> = hunks
+        .iter()
+        .filter_map(|hunk| {
+            let n = |key: &str| hunk.get(key).and_then(Value::as_u64);
+            let lines: Vec<&str> = hunk.get("lines")?.as_array()?.iter().filter_map(Value::as_str).collect();
+            let head = format!("@@ -{},{} +{},{} @@", n("oldStart")?, n("oldLines")?, n("newStart")?, n("newLines")?);
+            Some(format!("{head}\n{}", lines.join("\n")))
+        })
+        .collect();
+    (!hunks.is_empty()).then(|| clip_lines(&hunks.join("\n")))
 }
 
 fn embedded_patch(source: &str) -> Option<String> {

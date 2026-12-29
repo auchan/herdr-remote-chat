@@ -192,6 +192,14 @@ impl Transcript {
         }
     }
 
+    /// A better account of what an edit changed than the call itself gave.
+    pub fn note_diff(&mut self, id: &str, diff: String) {
+        let tools = self.messages.iter_mut().rev().flat_map(|m| m.tools.iter_mut());
+        if let Some(tool) = tools.into_iter().find(|t| t.id == id && t.kind == "edit") {
+            tool.diff = Some(diff);
+        }
+    }
+
     /// For logs without call ids: results come in call order, so this one belongs to the
     /// earliest unfinished call of the latest message that has tools.
     pub fn finish_next_tool(&mut self, output: &str, images: Vec<String>, is_error: bool) {

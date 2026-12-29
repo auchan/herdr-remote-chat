@@ -4,6 +4,7 @@ import { baseName } from "../lib/format";
 import { w } from "../lib/i18n";
 import { countDiff, type Step, summarize } from "../lib/turns";
 import type { ToolCall } from "../lib/types";
+import { Diff } from "./Diff";
 import { CopyButton } from "./Markdown";
 import { type Picture, Thumbnail } from "./Pictures";
 
@@ -48,18 +49,6 @@ function DiffCount({ diff }: { diff: string }) {
   );
 }
 
-export function Diff({ text }: { text: string }) {
-  const tone = (line: string) =>
-    line.startsWith("+") ? "bg-add" : line.startsWith("-") ? "bg-del" : line.startsWith("@@") || line.startsWith("***") ? "text-faint" : "";
-  return (
-    <pre className="max-h-96 overflow-auto rounded-lg border border-line bg-bg py-2 font-mono text-[0.78125rem] leading-[1.6]">
-      <div className="w-max min-w-full">
-        {text.split("\n").map((line, i) => <div key={i} className={`px-3 ${tone(line)}`}>{line || " "}</div>)}
-      </div>
-    </pre>
-  );
-}
-
 function Output({ label, text, bad }: { label: string; text: string; bad?: boolean }) {
   return (
     <div className="overflow-hidden rounded-lg border border-line bg-bg">
@@ -98,7 +87,7 @@ function ToolRow({ tool, running }: { tool: ToolCall; running: boolean }) {
       {open && (
         <div className="space-y-2 py-2 pr-1 pl-2 sm:pl-8">
           {isFile(tool) && <div className="font-mono text-xs break-all text-faint">{tool.target}</div>}
-          {tool.diff ? <Diff text={tool.diff} />
+          {tool.diff ? <Diff text={tool.diff} file={tool.target ?? ""} />
           : tool.kind === "command" && tool.target ? <Output label={w.command} text={tool.target} />
           : tool.input && !isFile(tool) && <Output label={tool.name} text={tool.input} />}
           {tool.output && !(tool.diff && !tool.isError) && <Output label={tool.isError ? w.error : w.result} text={tool.output} bad={tool.isError} />}
