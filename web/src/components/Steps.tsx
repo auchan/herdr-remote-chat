@@ -131,7 +131,7 @@ function ThinkingRow({ text }: { text: string }) {
   );
 }
 
-/** One quiet line for a run of work; the details are a tap away. */
+/** One quiet line for a run of work; the details are a tap away. It moves while the agent is at it, also between two steps. */
 export function Steps({ steps, live }: { steps: Step[]; live: boolean }) {
   const [open, setOpen] = useState(false);
   const running = (step: Step) => live && step.type === "tool" && step.tool.output === undefined;
@@ -148,9 +148,9 @@ export function Steps({ steps, live }: { steps: Step[]; live: boolean }) {
           onClick={() => setOpen(!open)}
           className="flex min-h-8 min-w-0 items-center gap-2 rounded-lg px-2 text-left text-sm text-muted hover:text-fg touch:min-h-10"
         >
-          {current?.type === "tool" ?
-            <span className="shimmer truncate">{(current.tool.kind === "command" ? w.running : w.handling)(labelOf(current.tool))}</span>
-          : <span className="truncate">{summarize(steps)}</span>}
+          <span className={`truncate ${live ? "shimmer" : ""}`}>
+            {current?.type === "tool" ? (current.tool.kind === "command" ? w.running : w.handling)(labelOf(current.tool)) : summarize(steps)}
+          </span>
           {diffs.length > 0 && <DiffCount diff={diffs.join("\n")} />}
           {failed && <span className="beside-text size-1.5 shrink-0 rounded-full bg-bad" title={w.stepFailed} />}
           <ChevronRight size="0.875rem" className={`beside-text shrink-0 text-faint transition-transform ${open ? "rotate-90" : ""}`} />

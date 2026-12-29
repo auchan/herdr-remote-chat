@@ -84,16 +84,19 @@ function OutgoingView({ address, message }: { address: string; message: Outgoing
   );
 }
 
-/** Between two steps there is often only a moment, so there it waits before it shows: no flicker. */
-function Working({ text, betweenSteps }: { text: string; betweenSteps: boolean }) {
-  const [shown, setShown] = useState(!betweenSteps);
+/**
+ * Under a text it waits before it shows, as that is often the last one. It is as tall as the line
+ * of steps that takes its place, and as far from the text, so that nothing moves then.
+ */
+function Working({ text, underText }: { text: string; underText: boolean }) {
+  const [shown, setShown] = useState(!underText);
   useEffect(() => {
-    const timer = setTimeout(() => setShown(true), 500);
+    const timer = setTimeout(() => setShown(true), 1000);
     return () => clearTimeout(timer);
   }, []);
   if (!shown) return null;
   return (
-    <div className="flex items-center gap-2 text-sm">
+    <div className={`flex min-h-8 items-center gap-2 text-sm touch:min-h-10 ${underText ? "-mt-3" : ""}`}>
       <Spinner size="0.875rem" className="text-warn" />
       <span className="shimmer truncate">{text}</span>
     </div>
@@ -154,8 +157,8 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
   const working = terminal.status === "working";
   const last = turns.at(-1);
   const end = last?.role === "assistant" ? last.blocks.at(-1) : undefined;
-  // That step's own line shows it then, and one is enough.
-  const stepRuns = isAnswering(terminal) && end?.type === "steps" && end.steps.some((s) => s.type === "tool" && s.tool.output === undefined);
+  // The line of steps at the end moves then, and one is enough.
+  const stepsMove = isAnswering(terminal) && end?.type === "steps";
   return (
     <div className="relative min-h-0 flex-1">
       <div
@@ -183,7 +186,9 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
             {turns.map((turn) => <TurnView key={turn.key} turn={turn} live={isAnswering(terminal) && turn === last} />)}
             {chat.outgoing.map((message) => <OutgoingView key={message.key} address={terminal.address} message={message} />)}
           </PictureViewer>
-          {working && !stepRuns && <Working text={terminal.statusMsg || w.working} betweenSteps={end?.type === "steps"} />}
+          {working && !stepsMove && (
+            <Working key={end?.key} text={terminal.statusMsg || w.working} underText={!!end && !chat.outgoing.length} />
+          )}
         </div>
       </div>
       {away && (
