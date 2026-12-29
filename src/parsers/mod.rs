@@ -347,7 +347,7 @@ impl SessionReader {
             let line = &buf[pos..newline.unwrap_or(buf.len())];
             let id = self.offset + pos as u64;
             match serde_json::from_slice::<Value>(line) {
-                Ok(record) => self.apply(id, &record),
+                Ok(record) => apply(self.provider, &mut self.transcript, id, &record),
                 // The writer is midway through this line; pick it up next time.
                 Err(_) if newline.is_none() => break,
                 Err(_) => {}
@@ -360,14 +360,61 @@ impl SessionReader {
         self.tail.drain(..self.tail.len().saturating_sub(TAIL));
         Ok(())
     }
+}
 
-    fn apply(&mut self, id: u64, record: &Value) {
-        match self.provider {
-            Provider::Claude => claude::apply(&mut self.transcript, id, record),
-            Provider::Codex => codex::apply(&mut self.transcript, id, record),
-            Provider::Antigravity => antigravity::apply(&mut self.transcript, id, record),
-            Provider::Pi => pi::apply(&mut self.transcript, id, record),
+fn apply(provider: Provider, transcript: &mut Transcript, id: u64, record: &Value) {
+    match provider {
+        Provider::Claude => claude::apply(transcript, id, record),
+        Provider::Codex => codex::apply(transcript, id, record),
+        Provider::Antigravity => antigravity::apply(transcript, id, record),
+        Provider::Pi => pi::apply(transcript, id, record),
+    }
+}
+
+/// The messages just before the record at `before`, at most `count`, for what a [`SessionReader`] no longer
+/// holds, and whether there are more. Of the log, only what is after `floor` is here.
+pub fn read_earlier(
+    provider: Provider,
+    path: &Path,
+    before: u64,
+    floor: u64,
+    count: usize,
+) -> io::Result<(Vec<ChatMessage>, bool)> {
+    let mut file = File::open(path)?;
+    let before = before.min(file.metadata()?.len());
+    let mut window = TAIL_WINDOWS[1];
+    loop {
+        let start = before.saturating_sub(window).max(floor);
+        let mut transcript = Transcript { log: pictures::log_key(path), ..Transcript::default() };
+        file.seek(SeekFrom::Start(start))?;
+        let mut lines = BufReader::new(&mut file);
+        let (mut at, mut line) = (start, Vec::new());
+        // Goes on past `before` for the results of the last calls.
+        while at < before
+            || at < before + TAIL_WINDOWS[1]
+                && transcript.messages.iter().any(|m| m.id < before && m.tools.iter().any(|t| t.output.is_none()))
+        {
+            line.clear();
+            let length = lines.read_until(b'\n', &mut line)?;
+            if length == 0 {
+                break;
+            }
+            // The first may be the end of one, which isn't JSON.
+            if let Ok(record) = serde_json::from_slice(&line) {
+                apply(provider, &mut transcript, at, &record);
+            }
+            at += length as u64;
         }
+        let trimmed = transcript.trimmed;
+        let mut messages = transcript.messages;
+        messages.retain(|m| m.id < before);
+        let enough = messages.len() >= ENOUGH_MESSAGES || !messages.is_empty() && window >= TAIL_WINDOWS[2];
+        if enough || start == floor {
+            let excess = messages.len().saturating_sub(count);
+            messages.drain(..excess);
+            return Ok((messages, start > 0 || trimmed || excess > 0));
+        }
+        window *= 4;
     }
 }
 

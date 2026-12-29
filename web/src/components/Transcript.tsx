@@ -127,17 +127,29 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
     toEnd();
   }, [chat.outgoing.length]);
 
+  const busy = useRef(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const earlier = async () => {
+    if (busy.current) return;
+    busy.current = true;
     setLoading(true);
-    const height = box.current!.scrollHeight;
-    const top = box.current!.scrollTop;
+    setFailed(null);
     try {
-      await loadEarlier(terminal.address);
-      requestAnimationFrame(() => box.current?.scrollTo({ top: top + box.current.scrollHeight - height }));
+      await loadEarlier(terminal.address, () => (heightBefore.current = box.current?.scrollHeight ?? null));
+    } catch (e) {
+      setFailed(e instanceof Error ? e.message : String(e));
     } finally {
+      busy.current = false;
       setLoading(false);
     }
   };
+  // What is being read stays where it is when more comes above it.
+  const heightBefore = useRef<number | null>(null);
+  const firstId = chat.messages[0]?.id;
+  useLayoutEffect(() => {
+    if (heightBefore.current !== null) box.current!.scrollTop += box.current!.scrollHeight - heightBefore.current;
+    heightBefore.current = null;
+  }, [firstId]);
 
   const working = terminal.status === "working";
   const last = turns.at(-1);
@@ -154,11 +166,14 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
           const distance = scrollHeight - scrollTop - clientHeight;
           pinned.current = distance < 80;
           setAway(distance > 400);
+          // After a failure only the button tries again.
+          if (chat.more && !failed && scrollTop < clientHeight) void earlier();
         }}
       >
         <div ref={content} className="mx-auto max-w-3xl space-y-6 px-4 pt-5 pb-7 @xl:px-6">
           {chat.more && (
             <div className="text-center">
+              {failed && <p role="alert" className="pb-1 text-sm text-bad">{failed}</p>}
               <Button variant="quiet" disabled={loading} onClick={() => void earlier()}>
                 {loading ? w.loading : w.earlier}
               </Button>

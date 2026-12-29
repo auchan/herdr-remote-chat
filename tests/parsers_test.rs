@@ -1,4 +1,6 @@
-use herdr_remote_chat::parsers::{ChatMessage, Provider, Role, SessionReader, claude::clean_user_text, clip_text};
+use herdr_remote_chat::parsers::{
+    ChatMessage, Provider, Role, SessionReader, claude::clean_user_text, clip_text, read_earlier,
+};
 use herdr_remote_chat::pictures;
 use serde_json::json;
 use std::fs::{self, OpenOptions};
@@ -372,4 +374,34 @@ fn pi_sessions_are_read() {
     let tools: Vec<_> = messages[1].tools.iter().map(|t| (t.kind, t.target.as_str(), t.diff.as_deref())).collect();
     assert_eq!(tools, [("edit", "a.rs", Some("-one\n+two")), ("edit", "b.rs", Some("+new")), ("command", "ls", None)]);
     assert!(messages[1].tools[2].is_error && messages[1].thinking == "想一下");
+}
+
+#[test]
+fn what_a_reader_lets_go_of_is_read_from_the_log() {
+    let filler = "x".repeat(60_000);
+    let mut records = Vec::new();
+    for n in 0..300 {
+        records.push(json!({"type":"user","message":{"content":format!("{n}")}}));
+        records.push(claude_tool(&format!("t{n}"), "Bash", json!({"command":"ls"})));
+        let result = json!([{"type":"tool_result","tool_use_id":format!("t{n}"),"content":"done"}]);
+        records.push(json!({"type":"user","message":{"content":result},"filler":filler}));
+    }
+    let (_dir, path) = log(&records);
+    let reader = SessionReader::open(Provider::Claude, &path).unwrap();
+    assert!(reader.truncated());
+    let mut all = reader.transcript().messages().to_vec();
+    let mut more = true;
+    while more {
+        // Also from between a call and its result.
+        let before = all[usize::from(all.len() % 2 == 0)].id;
+        all.retain(|m| m.id >= before);
+        let page;
+        (page, more) = read_earlier(Provider::Claude, &path, before, 0, 51).unwrap();
+        assert!(!page.is_empty() && page.len() <= 51);
+        all.splice(0..0, page);
+    }
+    let whole: Vec<_> = all.iter().filter(|m| m.role == Role::User).map(|m| m.text.clone()).collect();
+    assert_eq!(whole, (0..300).map(|n| n.to_string()).collect::<Vec<_>>());
+    assert_eq!(all.len(), 600);
+    assert!(all.iter().flat_map(|m| &m.tools).all(|t| t.output.as_deref() == Some("done")));
 }

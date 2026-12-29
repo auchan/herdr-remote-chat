@@ -454,10 +454,12 @@ export function dismiss(address: string, key: number) {
   updateChat(address, (c) => ({ outgoing: c.outgoing.filter((o) => o.key !== key) }));
 }
 
-export async function loadEarlier(address: string) {
+/** `arrived` is called just before they are shown. */
+export async function loadEarlier(address: string, arrived: () => void) {
   const { epoch, messages } = state.chats[address] ?? EMPTY_CHAT;
   if (!messages.length) return;
   const page = await api.history(address, messages[0]!.id, epoch);
+  arrived();
   updateChat(address, (c) =>
     c.epoch === epoch && c.messages[0]?.id === messages[0]!.id
       ? { messages: [...page.messages, ...c.messages], more: page.more }

@@ -6,7 +6,7 @@ use crate::access;
 use crate::app::App;
 use crate::hc::{self, Terminal};
 use crate::live;
-use crate::parsers::{ChatMessage, Provider, SessionReader};
+use crate::parsers::{self, ChatMessage, Provider, SessionReader};
 use crate::remote::{self, Found};
 use crate::sessions::{MatchKind, SessionMatch};
 use crate::spaces::Space;
@@ -222,13 +222,13 @@ async fn chat_since(app: &Arc<App>, terminal: &Terminal, at: &View) -> (Option<C
             all.iter().filter(|m| m.rev > rev).cloned().collect()
         };
         let chat = Chat {
-            address: terminal.address,
+            address: terminal.address.clone(),
             epoch: current,
             rev: transcript.rev(),
             reset,
             kind: Some(session.kind),
             provider: Some(session.provider),
-            more: all.len() > PAGE,
+            more: all.len() > PAGE || reader.truncated() || app.remote.missing(&terminal.address) > 0,
             messages,
         };
         (Some(chat), true)
@@ -255,7 +255,13 @@ pub fn earlier_messages(app: &App, terminal: &Terminal, before: u64, epoch: Opti
     let all = reader.transcript().messages();
     let end = all.partition_point(|m| m.id < before);
     let start = end.saturating_sub(PAGE);
-    (all[start..end].to_vec(), start > 0)
+    let missing = app.remote.missing(&terminal.address);
+    if end > 0 || !reader.truncated() && missing == 0 {
+        return (all[start..end].to_vec(), start > 0 || reader.truncated() || missing > 0);
+    }
+    drop(reader);
+    // One that can't be read now can be asked for again.
+    parsers::read_earlier(session.provider, &session.path, before, missing, PAGE).unwrap_or((Vec::new(), true))
 }
 
 /// `plain` is for finding the options in it.

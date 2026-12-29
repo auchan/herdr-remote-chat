@@ -8,7 +8,7 @@ use crate::process::Failure;
 use crate::sessions::{self, MatchKind, SessionMatch, SessionSummary};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -39,6 +39,8 @@ struct Follower {
     found: Found,
     used: Instant,
     wake: Arc<Notify>,
+    /// How much of the beginning of the log the copy lacks.
+    missing: u64,
 }
 
 #[derive(Default)]
@@ -49,10 +51,20 @@ impl Followers {
         self.0.lock().unwrap().get(address).map(|f| f.found.clone()).unwrap_or_default()
     }
 
+    pub fn missing(&self, address: &str) -> u64 {
+        self.0.lock().unwrap().get(address).map_or(0, |f| f.missing)
+    }
+
     /// Look again, as after another session was chosen.
     pub fn wake(&self, address: &str) {
         if let Some(follower) = self.0.lock().unwrap().get(address) {
             follower.wake.notify_one();
+        }
+    }
+
+    fn set_missing(&self, address: &str, missing: u64) {
+        if let Some(follower) = self.0.lock().unwrap().get_mut(address) {
+            follower.missing = missing;
         }
     }
 
@@ -77,7 +89,7 @@ pub fn follow(app: &Arc<App>, terminal: &Terminal) {
         return;
     }
     let wake = Arc::new(Notify::new());
-    let follower = Follower { found: Found::Pending, used: Instant::now(), wake: wake.clone() };
+    let follower = Follower { found: Found::Pending, used: Instant::now(), wake: wake.clone(), missing: 0 };
     followers.insert(terminal.address.clone(), follower);
     tokio::spawn(run(app.clone(), terminal.address.clone(), wake));
 }
@@ -144,7 +156,7 @@ pub fn thread_name(provider: Provider, title: &str, cwd: &str) -> String {
     quoted.trim_start_matches('"').strip_suffix('"').unwrap_or("").to_string()
 }
 
-/// The part of a log that was copied here. The file goes with it.
+/// The last part of a log, copied here to the same place in a file that is empty before it. The file goes with it.
 struct Copy {
     file: PathBuf,
     log: String,
@@ -167,11 +179,72 @@ impl Drop for Copy {
 }
 
 /// Under a name that never comes again: browsers keep pictures by it.
-fn new_file(folder: &Path) -> std::io::Result<PathBuf> {
+pub fn new_file(folder: &Path, missing: u64) -> std::io::Result<PathBuf> {
     fs::create_dir_all(folder)?;
     let file = folder.join(format!("{:032x}.jsonl", rand::random::<u128>()));
     crate::config::write_private(&file, b"")?;
+    if missing > 0 {
+        let empty = OpenOptions::new().write(true).open(&file)?;
+        make_sparse(&empty);
+        empty.set_len(missing)?;
+    }
     Ok(file)
+}
+
+/// Elsewhere files are so by themselves. Without it the empty part takes room, no more.
+#[cfg(windows)]
+fn make_sparse(file: &File) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::{IO::DeviceIoControl, Ioctl::FSCTL_SET_SPARSE};
+    let (none, mut returned) = (std::ptr::null(), 0);
+    // SAFETY: the handle is open, and this call takes neither input nor output.
+    unsafe {
+        let handle = file.as_raw_handle();
+        DeviceIoControl(handle, FSCTL_SET_SPARSE, none, 0, none.cast_mut(), 0, &mut returned, std::ptr::null_mut());
+    }
+}
+
+#[cfg(not(windows))]
+fn make_sparse(_: &File) {}
+
+/// Puts an earlier part of the log in its place.
+pub fn fill(file: &Path, start: u64, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = OpenOptions::new().write(true).open(file)?;
+    // Nothing that was read has changed, so its reader needn't look at it all again.
+    let modified = file.metadata()?.modified()?;
+    file.seek(SeekFrom::Start(start))?;
+    file.write_all(bytes)?;
+    file.set_modified(modified)
+}
+
+/// Gets some more of a log on another machine if what is here before this record runs out. Says whether it did.
+pub async fn fetch_earlier(app: &Arc<App>, address: &str, before: u64) -> Result<bool, Failure> {
+    let missing = app.remote.missing(address);
+    let Found::Log(session, log) = app.remote.found(address) else { return Ok(false) };
+    if missing == 0 || before.saturating_sub(missing) >= FIRST {
+        return Ok(false);
+    }
+    let start = missing.saturating_sub(MORE);
+    let script = r#"tail -c "+$2" "$1" | head -c "$3""#;
+    let argv = ["sh", "-c", script, "sh", &log, &(start + 1).to_string(), &(missing - start).to_string()];
+    let machine = address.split_once('/').map_or("", |(machine, _)| machine);
+    let bytes = hc::exec_bytes(&argv.map(str::to_string), Some(machine), Duration::from_secs(60)).await?;
+    if bytes.len() as u64 != missing - start {
+        return Err("The earlier part of this session could not be read".to_string().into());
+    }
+    let filled = tokio::task::spawn_blocking({
+        let file = session.path.clone();
+        move || fill(&file, start, &bytes)
+    });
+    filled.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    // Unless another session is shown by now, or another page got further.
+    let mut followers = app.remote.0.lock().unwrap();
+    if let Some(follower) = followers.get_mut(address)
+        && matches!(&follower.found, Found::Log(now, _) if now.path == session.path)
+    {
+        follower.missing = follower.missing.min(start);
+    }
+    Ok(true)
 }
 
 pub fn folder(data_dir: &Path) -> PathBuf {
@@ -218,7 +291,7 @@ async fn run(app: Arc<App>, address: String, wake: Arc<Notify>) {
         // Still being shown until the new one is set.
         let mut old = None;
         let taken = match answer {
-            Ok(out) => take(&app, now.provider, &mut copy, &mut old, &out).map_err(|e| e.to_string()),
+            Ok(out) => take(&app, &address, now.provider, &mut copy, &mut old, &out).map_err(|e| e.to_string()),
             Err(e) => Err(e.message),
         };
         match taken {
@@ -301,6 +374,7 @@ pub fn parse_answer(out: &[u8]) -> Option<(&str, u64, &str, &[u8])> {
 /// What the script said, and what to show for it. A copy that is replaced goes to `old`.
 fn take(
     app: &App,
+    address: &str,
     provider: Provider,
     copy: &mut Option<Copy>,
     old: &mut Option<Copy>,
@@ -317,7 +391,8 @@ fn take(
         }
     };
     if !copy.as_ref().is_some_and(|c| c.log == log && c.end == start) {
-        let file = new_file(&folder(&app.data_dir))?;
+        let file = new_file(&folder(&app.data_dir), start)?;
+        app.remote.set_missing(address, start);
         *old = copy.replace(Copy { file, log: log.to_string(), kind, end: start, whole: start == 0 });
     }
     let copy = copy.as_mut().expect("just made");

@@ -84,3 +84,36 @@ mod script {
         assert_eq!(ask("0").0, "new");
     }
 }
+
+#[test]
+fn the_rest_of_a_log_is_put_before_what_is_here() {
+    use herdr_remote_chat::parsers::{SessionReader, read_earlier};
+    use herdr_remote_chat::remote::{fill, new_file};
+    use std::io::Write;
+
+    let line = |n: u32| format!("{{\"type\":\"user\",\"message\":{{\"content\":\"message {n:03}\"}}}}\n");
+    let log: String = (0..100).map(line).collect();
+    let length = line(0).len();
+    // From the middle of a record.
+    let (missing, middle) = (length * 60 + 5, length * 30 + 5);
+    let dir = tempfile::tempdir().unwrap();
+    let copy = new_file(dir.path(), missing as u64).unwrap();
+    let mut end = std::fs::OpenOptions::new().append(true).open(&copy).unwrap();
+    end.write_all(&log.as_bytes()[missing..]).unwrap();
+    let mut reader = SessionReader::open(Provider::Claude, &copy).unwrap();
+    let first = reader.transcript().messages()[0].clone();
+    assert_eq!((first.text.as_str(), first.id), ("message 061", length as u64 * 61));
+    let epoch = reader.epoch().to_string();
+
+    let earlier = |floor: usize| read_earlier(Provider::Claude, &copy, first.id, floor as u64, 150).unwrap();
+    assert_eq!(earlier(missing), (Vec::new(), true));
+    fill(&copy, middle as u64, &log.as_bytes()[middle..missing]).unwrap();
+    let (page, more) = earlier(middle);
+    assert_eq!((page[0].text.as_str(), page.len(), more), ("message 031", 30, true));
+    fill(&copy, 0, &log.as_bytes()[..middle]).unwrap();
+    let (page, more) = earlier(0);
+    assert_eq!((page[0].text.as_str(), page.len(), more), ("message 000", 61, false));
+    // Who follows it doesn't start over.
+    reader.poll().unwrap();
+    assert_eq!(reader.epoch(), epoch);
+}

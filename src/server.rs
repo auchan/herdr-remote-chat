@@ -184,9 +184,15 @@ struct HistoryQuery {
 
 async fn history(State(app): Shared, Query(q): Query<HistoryQuery>) -> Reply {
     let terminal = terminal(&app, &q.address)?;
-    let (messages, more) =
-        blocking(move || sync::earlier_messages(&app, &terminal, q.before, q.epoch.as_deref())).await?;
-    Ok(Json(json!({ "messages": messages, "more": more })))
+    loop {
+        let (app, terminal, epoch) = (app.clone(), terminal.clone(), q.epoch.clone());
+        let fetched = remote::fetch_earlier(&app, &terminal.address, q.before).await?;
+        let read = blocking(move || sync::earlier_messages(&app, &terminal, q.before, epoch.as_deref())).await?;
+        // What was fetched may be the middle of one large record.
+        if !read.0.is_empty() || !fetched {
+            return Ok(Json(json!({ "messages": read.0, "more": read.1 })));
+        }
+    }
 }
 
 #[derive(Deserialize)]
