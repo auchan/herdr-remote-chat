@@ -113,6 +113,8 @@ export const en = {
 
   copy: "Copy",
   copied: "Copied",
+  showCode: "Show code",
+  showDiagram: "Show diagram",
   text: "Text",
   image: (alt: string) => (alt ? `[Image: ${alt}]` : "[Image]"),
   picture: "Image",
@@ -394,6 +396,8 @@ export const zh: typeof en = {
 
   copy: "复制",
   copied: "已复制",
+  showCode: "显示代码",
+  showDiagram: "显示图表",
   text: "文本",
   image: (alt) => (alt ? `[图片：${alt}]` : "[图片]"),
   picture: "图片",

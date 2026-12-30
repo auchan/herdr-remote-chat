@@ -15,6 +15,8 @@ export interface Picture {
 const Address = createContext("");
 const Open = createContext<(pictures: Picture[], index: number) => void>(() => {});
 
+export const useOpenPicture = () => useContext(Open);
+
 /** Pictures inside belong to this terminal's chat, and open on top of the page. */
 export function PictureViewer({ address, children }: { address: string; children: ReactNode }) {
   const [shown, setShown] = useState<{ pictures: Picture[]; index: number } | null>(null);

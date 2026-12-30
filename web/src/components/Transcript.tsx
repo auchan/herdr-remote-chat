@@ -163,6 +163,7 @@ export function Transcript({ terminal, chat }: { terminal: Terminal; chat: Chat 
     <div className="relative min-h-0 flex-1">
       <div
         ref={box}
+        data-transcript
         className="h-full overflow-y-auto overscroll-contain [overflow-anchor:none]"
         onScroll={(e) => {
           const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;

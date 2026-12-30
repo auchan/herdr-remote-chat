@@ -4,6 +4,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { w } from "../lib/i18n";
 import { useLanguage } from "../lib/look";
+import { Diagram } from "./Diagram";
 
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -29,7 +30,7 @@ export function CopyButton({ text }: { text: string }) {
   );
 }
 
-function CodeBlock({ code, language }: { code: string; language: string }) {
+function CodeBlock({ code, language, button }: { code: string; language: string; button?: ReactNode }) {
   useLanguage();
   const [html, setHtml] = useState<string | null>(null);
   useEffect(() => {
@@ -45,8 +46,9 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
   }, [code, language]);
   return (
     <div className="overflow-hidden rounded-xl border border-line bg-side">
-      <div className="flex items-center justify-between pr-1 pl-4 text-xs text-faint">
-        {language || w.text}
+      <div className="flex items-center pr-1 pl-4 text-xs text-faint">
+        <span className="mr-auto">{language || w.text}</span>
+        {button}
         <CopyButton text={code} />
       </div>
       <pre className="overflow-x-auto px-4 pb-3.5 font-mono text-[0.8125rem] leading-[1.6]">
@@ -63,7 +65,8 @@ const components: Components = {
     const text = textOf(children);
     const language = /language-([\w+#-]+)/.exec(className ?? "")?.[1];
     if (!language && !text.includes("\n")) return <code>{text}</code>;
-    return <CodeBlock code={text.replace(/\n$/, "")} language={language ?? ""} />;
+    const block = (button?: ReactNode) => <CodeBlock code={text.replace(/\n$/, "")} language={language ?? ""} button={button} />;
+    return language === "mermaid" ? <Diagram code={text}>{block}</Diagram> : block();
   },
   a({ href, children }) {
     // Links to local files cannot be opened from here; their text still names the file.
