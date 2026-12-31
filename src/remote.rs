@@ -428,6 +428,13 @@ pub async fn file_beside(machine: &str, log: &str, path: &Path) -> Option<Vec<u8
     hc::exec_bytes(&argv, Some(machine), Duration::from_secs(60)).await.ok()
 }
 
+/// A picture an answer names; `path` comes from [`crate::pictures::place_of`].
+pub async fn picture_file(machine: &str, path: &str) -> Option<Vec<u8>> {
+    let script = r#"[ -f "$1" ] && exec head -c 33554432 -- "$1""#;
+    let argv = ["sh", "-c", script, "sh", path].map(str::to_string);
+    hc::exec_bytes(&argv, Some(machine), Duration::from_secs(60)).await.ok()
+}
+
 /// As [`sessions::list_sessions`]: the records that name the sessions are laid out here like over there.
 pub async fn list_sessions(
     machine: &str,

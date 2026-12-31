@@ -74,6 +74,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/status", get(status))
         .route("/api/history", get(history))
         .route("/api/image", get(picture))
+        .route("/api/image/file", get(named_picture))
         .route("/api/pictures", post(put_picture).layer(DefaultBodyLimit::max(pictures::MAX_SENT)))
         .route("/api/files", post(put_file).layer(DefaultBodyLimit::max(pictures::MAX_SENT)))
         .route("/api/sessions", get(list_sessions))
@@ -234,6 +235,34 @@ async fn picture(State(app): Shared, Query(q): Query<PictureQuery>) -> Result<Re
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         // What an id stands for never changes.
         (header::CACHE_CONTROL, "private, max-age=604800, immutable"),
+    ];
+    Ok((headers, data).into_response())
+}
+
+#[derive(Deserialize)]
+struct NamedPictureQuery {
+    address: String,
+    path: String,
+}
+
+/// A picture that an answer names by its file, on the terminal's machine.
+async fn named_picture(State(app): Shared, Query(q): Query<NamedPictureQuery>) -> Result<Response, ApiError> {
+    let gone = || ApiError::new(StatusCode::NOT_FOUND, "not_found", "This picture is gone");
+    let terminal = terminal(&app, &q.address)?;
+    let windows = cfg!(windows) && !terminal.remote;
+    let path = pictures::place_of(&terminal.cwd, &q.path, windows).ok_or_else(gone)?;
+    let data = if terminal.remote {
+        remote::picture_file(machine_of(&terminal.address), &path).await
+    } else {
+        blocking(move || pictures::read_file(path.as_ref())).await?
+    };
+    let data = data.ok_or_else(gone)?;
+    let mime = pictures::mime_of(&data).ok_or_else(gone)?;
+    let headers = [
+        (header::CONTENT_TYPE, mime),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        // Agents write new pictures over old ones.
+        (header::CACHE_CONTROL, "private, max-age=60"),
     ];
     Ok((headers, data).into_response())
 }

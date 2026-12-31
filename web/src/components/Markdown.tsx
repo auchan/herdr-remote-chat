@@ -1,10 +1,11 @@
 import { Check, Copy } from "lucide-react";
 import { memo, type ReactNode, useEffect, useState } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { type Components, defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { w } from "../lib/i18n";
 import { useLanguage } from "../lib/look";
 import { Diagram } from "./Diagram";
+import { NamedPicture } from "./Pictures";
 
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -74,15 +75,17 @@ const components: Components = {
     return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
   },
   table: ({ children }) => <div className="table"><table>{children}</table></div>,
-  img: ({ alt }) => <span className="text-faint">{w.image(alt ?? "")}</span>,
+  img: ({ src, alt }) => <NamedPicture src={typeof src === "string" ? src : ""} alt={alt ?? ""} />,
 };
 
 const plugins = [remarkGfm];
+/** "C:" would be taken for a scheme. Only the service gets to see where a picture is. */
+const keepPaths = (url: string, key: string) => (key === "src" ? url : defaultUrlTransform(url));
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="prose">
-      <ReactMarkdown remarkPlugins={plugins} components={components}>{text}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={plugins} urlTransform={keepPaths} components={components}>{text}</ReactMarkdown>
     </div>
   );
 });

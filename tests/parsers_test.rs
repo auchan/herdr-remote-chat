@@ -80,6 +80,32 @@ fn claude_user_text_drops_injected_context() {
 }
 
 #[test]
+fn pictures_named_in_an_answer_are_found() {
+    let windows = |name: &str| pictures::place_of("F:/work", name, true);
+    assert_eq!(windows("F:/a b/图.png").as_deref(), Some(r"F:\a b\图.png"));
+    assert_eq!(windows("file:///F:/a.PNG").as_deref(), Some(r"F:\a.PNG"));
+    assert_eq!(windows("shots/a.jpg").as_deref(), Some(r"F:\work\shots\a.jpg"));
+    for bad in [
+        r"\\host\a.png",
+        "//host/a.png",
+        "file://host/a.png/../../b.txt",
+        r"\\?\F:\a.png",
+        r"\a.png",
+        "F:a.png",
+        "a.txt:b.png",
+        "a.txt",
+    ] {
+        assert_eq!(windows(bad), None, "{bad}");
+    }
+    assert_eq!(pictures::place_of(r"\\host\share", "a.png", true), None);
+    let unix = |name: &str| pictures::place_of("/home/me", name, false);
+    assert_eq!(unix("/tmp/a.png").as_deref(), Some("/tmp/a.png"));
+    assert_eq!(unix("file:///tmp/a.png").as_deref(), Some("/tmp/a.png"));
+    assert_eq!(unix("a.webp").as_deref(), Some("/home/me/a.webp"));
+    assert_eq!(unix("/etc/passwd"), None);
+}
+
+#[test]
 fn claude_edits_become_diffs() {
     let edit = json!({"file_path":"a.rs","old_string":"fn a() {\n  1\n}","new_string":"fn a() {\n  2\n}"});
     let messages = parse(Provider::Claude, &[claude_tool("e", "Edit", edit)]);

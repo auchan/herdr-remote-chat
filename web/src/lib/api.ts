@@ -42,6 +42,9 @@ const post = <T = unknown>(path: string, body: unknown = {}) => request<T>("POST
 export const pictureUrl = (address: string, id: string, small = false) =>
   `/api/image?${new URLSearchParams({ address, id, small: String(small) })}`;
 
+/** One that an answer names by its file. */
+export const namedPictureUrl = (address: string, path: string) => `/api/image/file?${new URLSearchParams({ address, path })}`;
+
 export const api = {
   sync: (position: Position, signal: AbortSignal) => request<SyncUpdate>("POST", "/api/sync", position, signal),
   login: (credentials: { code: string } | { token: string }) => post("/api/auth", credentials),

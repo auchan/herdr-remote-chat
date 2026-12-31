@@ -84,10 +84,47 @@ fn read_beside(log: &Path, path: &Path) -> Option<Vec<u8>> {
     if !inside {
         return None;
     }
-    let file = File::open(path).ok()?;
+    read_file(path)
+}
+
+pub fn read_file(path: &Path) -> Option<Vec<u8>> {
+    if !path.metadata().ok()?.is_file() {
+        return None;
+    }
     let mut data = Vec::new();
-    file.take(MAX_FILE).read_to_end(&mut data).ok()?;
+    File::open(path).ok()?.take(MAX_FILE).read_to_end(&mut data).ok()?;
     Some(data)
+}
+
+/// The full path of a picture that an answer names, seen from the terminal's folder. An answer can
+/// repeat what someone else wrote, so nothing on another computer: on Windows even looking at
+/// `\\host\file` would sign in there.
+pub fn place_of(cwd: &str, name: &str, windows: bool) -> Option<String> {
+    let name = name.strip_prefix("file://").unwrap_or(name);
+    let extension = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    if !["png", "jpg", "jpeg", "gif", "webp"].contains(&extension.as_str()) || name.contains(char::is_control) {
+        return None;
+    }
+    if !windows {
+        let whole = if name.starts_with('/') { name.to_string() } else { format!("{cwd}/{name}") };
+        return whole.starts_with('/').then_some(whole);
+    }
+    let on_drive = |path: &str| {
+        let bytes = path.as_bytes();
+        bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\'
+    };
+    let name = name.replace('/', "\\");
+    // "/C:/a.png", as in a file: address.
+    let name = name.strip_prefix('\\').filter(|rest| on_drive(rest)).unwrap_or(&name);
+    let whole = if on_drive(name) {
+        name.to_string()
+    } else if name.starts_with('\\') {
+        return None;
+    } else {
+        format!("{}\\{name}", cwd.replace('/', "\\").trim_end_matches('\\'))
+    };
+    // A second colon would name something other than a plain file.
+    (on_drive(&whole) && !whole[2..].contains(':')).then_some(whole)
 }
 
 /// herdr-core passes on files of at most 8 MB.

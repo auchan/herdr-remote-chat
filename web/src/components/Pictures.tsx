@@ -1,7 +1,8 @@
 import { ChevronLeft, ChevronRight, ImageOff, X } from "lucide-react";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
-import { pictureUrl } from "../lib/api";
+import { namedPictureUrl, pictureUrl } from "../lib/api";
 import { w } from "../lib/i18n";
+import { useSteady } from "../lib/steady";
 import { IconButton } from "./ui";
 
 export interface Picture {
@@ -64,6 +65,37 @@ export function Thumbnail({ pictures, index, className, fit, full }: {
         <img src={url ?? pictureUrl(address, id, !full)} alt="" loading="lazy" decoding="async" onError={() => setGone(true)} className={fit} />
       )}
     </button>
+  );
+}
+
+/** A picture that an answer names by its file. If it can't be shown, its description is. */
+export function NamedPicture({ src, alt }: { src: string; alt: string }) {
+  const address = useContext(Address);
+  const open = useContext(Open);
+  const box = useRef<HTMLSpanElement>(null);
+  const [gone, setGone] = useState(false);
+  useSteady(box);
+  let path = src;
+  try {
+    path = decodeURIComponent(src);
+  } catch {
+    // It has a % of its own.
+  }
+  const shows = !gone && address && !/^(https?|data|blob):/i.test(path) && /\.(png|jpe?g|gif|webp)$/i.test(path);
+  const url = namedPictureUrl(address, path);
+  return (
+    <span ref={box} className="block" title={path}>
+      {shows ? (
+        <button
+          type="button"
+          aria-label={w.openPicture(alt)}
+          onClick={() => open([{ id: url, url, name: alt || path }], 0)}
+          className="block max-w-full cursor-zoom-in overflow-hidden rounded-lg border border-line bg-fill hover:border-faint"
+        >
+          <img src={url} alt={alt} loading="lazy" decoding="async" onError={() => setGone(true)} className="max-h-[32rem] min-h-10 max-w-full object-contain" />
+        </button>
+      ) : <span className="text-faint">{w.image(alt)}</span>}
+    </span>
   );
 }
 

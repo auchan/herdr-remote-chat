@@ -1,8 +1,9 @@
 import { ChartNetwork, Code } from "lucide-react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type DiagramImage, drawDiagram } from "../lib/diagram";
 import { w } from "../lib/i18n";
 import { useLook } from "../lib/look";
+import { useSteady } from "../lib/steady";
 import { CopyButton } from "./Markdown";
 import { useOpenPicture } from "./Pictures";
 
@@ -13,27 +14,15 @@ export function Diagram({ code, children }: { code: string; children: (button?: 
   const [image, setImage] = useState<DiagramImage | null>(null);
   const [asCode, setAsCode] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const before = useRef<DOMRect | null>(null);
+  useSteady(box);
   useEffect(() => {
     let current = true;
-    const show = (next: DiagramImage | null) => {
-      if (!current) return;
-      before.current = box.current!.getBoundingClientRect();
-      setImage(next);
-    };
+    const show = (next: DiagramImage | null) => current && setImage(next);
     drawDiagram(code).then(show, () => show(null));
     return () => {
       current = false;
     };
   }, [code, look]);
-  // Drawn above what is being read, it must not move that.
-  useLayoutEffect(() => {
-    const scroller = box.current!.closest("[data-transcript]");
-    if (before.current && scroller && before.current.bottom <= scroller.getBoundingClientRect().top) {
-      scroller.scrollTop += box.current!.getBoundingClientRect().height - before.current.height;
-    }
-    before.current = null;
-  }, [image]);
 
   const toggle = (
     <button
