@@ -3,6 +3,7 @@ import { parseAnsi, plainText } from "./ansi";
 import { markRows, readDiff, splitMarkup } from "./diff";
 import { markOf, tidyPath } from "./format";
 import { describe, en, locale, setLanguage, w, wordsFor, zh } from "./i18n";
+import { fileOf, inFolder } from "./links";
 import { isTyping, sequenceOf } from "./live";
 import {
   activeTab, addTab, arrange, closeIn, closePane, closeTab, dropOn, dropTab, fillPane, followHerdr, type Layout, layoutOf, moveTab, ONE_TAB, openAddresses, panesOf,
@@ -67,6 +68,18 @@ test("each row of a diff gets its own markup", () => {
   expect(splitMarkup('<span class="c">a\nb</span>c')).toEqual(['<span class="c">a</span>', '<span class="c">b</span>c']);
   const marked = markRows(readDiff(" a\n-b\n+c\n@@\n d"), "x.ts", (code, language) => code.replace(/^/gm, `${language}:`));
   expect(marked).toEqual(["ts:a", "ts:b", "ts:c", null, "ts:d"]);
+});
+
+test("links to files are told from others", () => {
+  expect(fileOf("F:/a%20b/%E5%9B%BE.html")).toEqual({ path: "F:/a b/图.html" });
+  expect(fileOf("src/main.rs:12")).toEqual({ path: "src/main.rs", line: 12 });
+  expect(fileOf("main.rs:12:3")).toEqual({ path: "main.rs", line: 12 });
+  expect(fileOf("/home/me/a.ts#L7-L9")).toEqual({ path: "/home/me/a.ts", line: 7 });
+  expect(fileOf("docs/a.md#part")).toEqual({ path: "docs/a.md" });
+  expect(fileOf("file:///F:/a.md")).toEqual({ path: "file:///F:/a.md" });
+  for (const other of ["", "#part", "javascript:alert(1)", "RaceSimulation::cars_hash", "data:text/html,x"]) expect(fileOf(other)).toBeNull();
+  expect(inFolder("F:\\docs", "../a.png")).toBe("F:\\docs/../a.png");
+  expect(inFolder("/docs", "/a.png")).toBe("/a.png");
 });
 
 test("reads a permission menu", () => {

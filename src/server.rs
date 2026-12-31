@@ -10,10 +10,10 @@ use crate::process::Failure;
 use crate::remote::{self, Found};
 use crate::sessions::{self, SessionBinding};
 use crate::sync::{self, HOLD, Position};
-use crate::{access, assets, launch, live, pictures, spaces};
+use crate::{access, assets, files, launch, live, pictures, spaces};
 use axum::body::Bytes;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{DefaultBodyLimit, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -75,6 +75,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/history", get(history))
         .route("/api/image", get(picture))
         .route("/api/image/file", get(named_picture))
+        .route("/api/open", post(open_file))
+        .route("/api/download", get(download))
         .route("/api/pictures", post(put_picture).layer(DefaultBodyLimit::max(pictures::MAX_SENT)))
         .route("/api/files", post(put_file).layer(DefaultBodyLimit::max(pictures::MAX_SENT)))
         .route("/api/sessions", get(list_sessions))
@@ -102,6 +104,7 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/auth", post(login))
+        .route("/view/{secret}/{*path}", get(page_file))
         .merge(private)
         .layer(middleware::map_response(no_store))
         .fallback(assets::serve)
@@ -252,9 +255,9 @@ async fn named_picture(State(app): Shared, Query(q): Query<NamedPictureQuery>) -
     let windows = cfg!(windows) && !terminal.remote;
     let path = pictures::place_of(&terminal.cwd, &q.path, windows).ok_or_else(gone)?;
     let data = if terminal.remote {
-        remote::picture_file(machine_of(&terminal.address), &path).await
+        remote::read_file(machine_of(&terminal.address), "", &path).await
     } else {
-        blocking(move || pictures::read_file(path.as_ref())).await?
+        blocking(move || files::read(path.as_ref())).await?
     };
     let data = data.ok_or_else(gone)?;
     let mime = pictures::mime_of(&data).ok_or_else(gone)?;
@@ -262,6 +265,92 @@ async fn named_picture(State(app): Shared, Query(q): Query<NamedPictureQuery>) -
         (header::CONTENT_TYPE, mime),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         // Agents write new pictures over old ones.
+        (header::CACHE_CONTROL, "private, max-age=60"),
+    ];
+    Ok((headers, data).into_response())
+}
+
+#[derive(Deserialize)]
+struct FileQuery {
+    address: String,
+    path: String,
+}
+
+struct Linked {
+    address: String,
+    path: String,
+    folder: String,
+    name: String,
+    data: Vec<u8>,
+}
+
+/// A file that an answer links to, on the terminal's machine.
+async fn linked_file(app: &App, q: &FileQuery) -> Result<Linked, ApiError> {
+    let gone = || ApiError::new(StatusCode::NOT_FOUND, "file_gone", "This file is gone, or too large to open");
+    let terminal = terminal(app, &q.address)?;
+    let windows = cfg!(windows) && !terminal.remote;
+    let path = files::place_of(&terminal.cwd, &q.path, windows).ok_or_else(gone)?;
+    let (folder, name) = files::split(&path, windows).ok_or_else(gone)?;
+    if files::is_secret(name) {
+        let message = "Files with passwords or keys are not opened here";
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "file_secret", message));
+    }
+    let data = if terminal.remote {
+        remote::read_file(machine_of(&terminal.address), "", &path).await
+    } else {
+        let path = PathBuf::from(&path);
+        blocking(move || files::read(&path)).await?
+    };
+    let data = data.ok_or_else(gone)?;
+    // Of a drive the root needs its separator.
+    let folder = if folder.is_empty() || folder.ends_with(':') { &path[..=folder.len()] } else { folder };
+    Ok(Linked { address: terminal.address, folder: folder.into(), name: name.into(), path: path.clone(), data })
+}
+
+async fn open_file(State(app): Shared, Json(q): Json<FileQuery>) -> Reply {
+    let file = linked_file(&app, &q).await?;
+    let (text, cut) = files::text_of(&file.data).map_or((None, false), |(text, cut)| (Some(text), cut));
+    let page = files::is_page(&file.name)
+        .then(|| app.pages.open(files::Opened { address: file.address.clone(), folder: file.folder.clone() }));
+    Ok(Json(json!({
+        "name": file.name, "path": file.path, "folder": file.folder, "size": file.data.len(),
+        "text": text, "cut": cut, "page": page,
+    })))
+}
+
+async fn download(State(app): Shared, Query(q): Query<FileQuery>) -> Result<Response, ApiError> {
+    let file = linked_file(&app, &q).await?;
+    // The page names it; anything else in a header would need an encoding of its own.
+    let headers = [
+        (header::CONTENT_TYPE, "application/octet-stream"),
+        (header::CONTENT_DISPOSITION, "attachment"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    ];
+    Ok((headers, file.data).into_response())
+}
+
+/// An opened web page and what it loads from its folder. The secret in the address is its permission.
+async fn page_file(State(app): Shared, Path((secret, path)): Path<(String, String)>) -> Result<Response, ApiError> {
+    let gone = || ApiError::new(StatusCode::NOT_FOUND, "file_gone", "This file is gone");
+    let page = app.pages.find(&secret).filter(|_| files::may_load(&path)).ok_or_else(gone)?;
+    let name = path.clone();
+    let data = if page.address.contains('/') {
+        let file = format!("{}/{path}", page.folder.trim_end_matches('/'));
+        remote::read_file(machine_of(&page.address), &page.folder, &file).await
+    } else {
+        blocking(move || files::read_inside(&page.folder, &path)).await?
+    };
+    let (data, mime) = match (data.ok_or_else(gone)?, files::mime_of(&name)) {
+        (data, "text/html") => files::page(data),
+        other => other,
+    };
+    let headers = [
+        (header::CONTENT_TYPE, mime),
+        (header::CONTENT_SECURITY_POLICY, files::PAGE_POLICY),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::REFERRER_POLICY, "no-referrer"),
+        // To its own scripts the page is a stranger here.
+        (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
         (header::CACHE_CONTROL, "private, max-age=60"),
     ];
     Ok((headers, data).into_response())

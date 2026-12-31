@@ -45,6 +45,21 @@ export const pictureUrl = (address: string, id: string, small = false) =>
 /** One that an answer names by its file. */
 export const namedPictureUrl = (address: string, path: string) => `/api/image/file?${new URLSearchParams({ address, path })}`;
 
+/** A file that an answer links to. */
+export interface LinkedFile {
+  name: string;
+  path: string;
+  folder: string;
+  size: number;
+  /** Null for what isn't text. */
+  text: string | null;
+  cut: boolean;
+  /** For a web page: what lets its frame load it, and files beside it. */
+  page: string | null;
+}
+
+export const downloadUrl = (address: string, path: string) => `/api/download?${new URLSearchParams({ address, path })}`;
+
 export const api = {
   sync: (position: Position, signal: AbortSignal) => request<SyncUpdate>("POST", "/api/sync", position, signal),
   login: (credentials: { code: string } | { token: string }) => post("/api/auth", credentials),
@@ -58,6 +73,7 @@ export const api = {
   /** Answers with the terminal that has the session now. */
   bind: (address: string, filePath: string | null, folder?: string) => post<{ address: string }>("/api/bind", { address, filePath, folder }),
   send: (address: string, text: string, pictures: string[] = []) => post("/api/send", { address, text, pictures }),
+  openFile: (address: string, path: string) => post<LinkedFile>("/api/open", { address, path }),
   putPicture: (address: string, picture: Blob) => post<{ path: string }>(`/api/pictures?${new URLSearchParams({ address })}`, picture),
   keys: (address: string, keys: string[], expect: string[] = []) => post("/api/keys", { address, keys, expect }),
   seen: (address: string, turn: number) => post("/api/seen", { address, turn }),

@@ -3,6 +3,7 @@ import { AgentList, AgentRail } from "./components/AgentList";
 import { ChatView } from "./components/ChatView";
 import { Drawer } from "./components/Drawer";
 import { Ending } from "./components/Ending";
+import { FilePanel } from "./components/FilePanel";
 import { Login } from "./components/Login";
 import { NewSpace } from "./components/NewSession";
 import { Panes } from "./components/Panes";
@@ -58,6 +59,7 @@ export function App() {
             <TabBar onNewSpace={() => setNewSpace({ machine: null })} onShowList={hidden ? () => collapse(false) : undefined} />
             <Panes />
           </main>
+          <FilePanel />
         </div>
       : !selected ?
         <aside className="min-h-0 flex-1">{list}</aside>
@@ -71,6 +73,7 @@ export function App() {
           : <p className="grid h-full place-content-center p-6 text-sm text-faint">{w.connecting}</p>}
         </Drawer>}
       {newSpace && <NewSpace machine={newSpace.machine} onClose={() => setNewSpace(null)} />}
+      {!wide && <FilePanel />}
       <Ending />
       {settings && <Settings onClose={() => setSettings(false)} />}
     </div>

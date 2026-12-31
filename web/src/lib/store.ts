@@ -39,6 +39,12 @@ export interface Chat {
   outgoing: Outgoing[];
 }
 
+export interface OpenFile {
+  address: string;
+  path: string;
+  line?: number;
+}
+
 type Connection = "connecting" | "online" | "offline" | "login" | "gateway";
 
 interface State {
@@ -62,6 +68,8 @@ interface State {
   space: Workspace;
   /** Terminals someone wants to end while they are at work, or that didn't end. */
   ending: { terminals: Terminal[]; hide: () => void; error?: string } | null;
+  /** Opened from a chat, shown beside it. */
+  file: OpenFile | null;
   /** To open once Herdr lists it. */
   opening: string | null;
   /** The empty pane it was started for. */
@@ -87,6 +95,7 @@ let state: State = {
   wide: wideScreen.matches,
   space: ONE_TAB,
   ending: null,
+  file: null,
   opening: null,
   openingIn: null,
 };
@@ -341,7 +350,22 @@ function followUrl() {
   const selected = addressInUrl();
   if (selected !== state.selected) show(showSelected(selected));
 }
-window.addEventListener("popstate", followUrl);
+window.addEventListener("popstate", () => {
+  if (state.file && !history.state?.file) set({ file: null });
+  followUrl();
+});
+
+/** On a phone it covers the chat, and going back closes it. */
+export function openFile(file: OpenFile) {
+  if (!state.wide && !state.file) history.pushState({ ...history.state, file: true }, "");
+  set({ file });
+}
+
+export function closeFile() {
+  // First, as pages in the frame have a history of their own.
+  set({ file: null });
+  if (history.state?.file) setTimeout(() => history.back());
+}
 wideScreen.addEventListener("change", () => {
   show({ wide: wideScreen.matches, ...showSelected(state.selected) });
   settle();

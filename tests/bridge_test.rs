@@ -51,6 +51,45 @@ fn post(path: &str) -> axum::http::request::Builder {
     Request::post(path).header(header::CONTENT_TYPE, "application/json")
 }
 
+#[tokio::test]
+async fn linked_pages_open_apart_from_everything_else() {
+    let (dir, app) = app();
+    let work = dir.path().join("work");
+    fs::create_dir_all(work.join("site/pics")).unwrap();
+    fs::write(work.join("site/a b.html"), "<!doctype html><title>x</title>").unwrap();
+    fs::write(work.join("site/pics/图.json"), "{}").unwrap();
+    for hidden in ["site/.env", "site/key.pem", "outside.txt"] {
+        fs::write(work.join(hidden), "secret").unwrap();
+    }
+    let mut terminal = terminal_from(&record("t1", "codex", "idle")).unwrap();
+    terminal.cwd = work.to_str().unwrap().into();
+    app.terminals.send_modify(|now| now.terminals = vec![terminal]);
+    let open = |path: &str, token: &str| {
+        let body = json!({"address":"t1","path":path}).to_string();
+        post("/api/open").header(header::AUTHORIZATION, format!("Bearer {token}")).body(Body::from(body)).unwrap()
+    };
+    assert_eq!(call(&app, open("site/a b.html", "wrong")).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(&app, open("site/.env", TOKEN)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&app, open("site", TOKEN)).await.0, StatusCode::NOT_FOUND);
+    let (status, _, opened) = call(&app, open("site/a b.html", TOKEN)).await;
+    assert_eq!((status, opened["name"].as_str()), (StatusCode::OK, Some("a b.html")));
+    let secret = opened["page"].as_str().unwrap();
+
+    let view = |path: &str| Request::get(format!("/view/{path}")).body(Body::empty()).unwrap();
+    let page = router(app.clone()).oneshot(view(&format!("{secret}/a%20b.html"))).await.unwrap();
+    let policy = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap().to_string();
+    assert!(policy.starts_with("sandbox allow-scripts") && !policy.contains("allow-same-origin"));
+    let body = page.into_body().collect().await.unwrap().to_bytes();
+    assert!(body.starts_with(b"<!doctype html><script>") && body.ends_with(b"<title>x</title>"));
+    assert_eq!(call(&app, view(&format!("{secret}/pics/%E5%9B%BE.json"))).await, (StatusCode::OK, None, json!({})));
+    let kept =
+        [".env", "key.pem", "../outside.txt", "..%2Foutside.txt", "..%5Coutside.txt", "pics/../../outside.txt", "pics"];
+    for path in kept {
+        assert_ne!(call(&app, view(&format!("{secret}/{path}"))).await.0, StatusCode::OK, "{path}");
+    }
+    assert_eq!(call(&app, view("wrong/a%20b.html")).await.0, StatusCode::NOT_FOUND);
+}
+
 #[test]
 fn events_update_terminals() {
     let mut records = Default::default();

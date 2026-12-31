@@ -1,11 +1,13 @@
 import { Check, Copy } from "lucide-react";
-import { memo, type ReactNode, useEffect, useState } from "react";
+import { createContext, memo, type ReactNode, useContext, useEffect, useState } from "react";
 import ReactMarkdown, { type Components, defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { w } from "../lib/i18n";
+import { fileOf, inFolder } from "../lib/links";
 import { useLanguage } from "../lib/look";
+import { openFile } from "../lib/store";
 import { Diagram } from "./Diagram";
-import { NamedPicture } from "./Pictures";
+import { NamedPicture, useAddress } from "./Pictures";
 
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -59,6 +61,26 @@ function CodeBlock({ code, language, button }: { code: string; language: string;
   );
 }
 
+/** The folder of the document that is shown; for a chat it is the terminal's. */
+export const Folder = createContext("");
+
+function FileLink({ href, children }: { href: string; children: ReactNode }) {
+  const address = useAddress();
+  const folder = useContext(Folder);
+  const file = fileOf(href);
+  if (!file || !address) return <code>{children}</code>;
+  const path = inFolder(folder, file.path);
+  return (
+    <button type="button" title={w.openFile(path)} className="file-link" onClick={() => openFile({ address, path, line: file.line })}>
+      {children}
+    </button>
+  );
+}
+
+function ImageHere({ src, alt }: { src: string; alt: string }) {
+  return <NamedPicture src={inFolder(useContext(Folder), src)} alt={alt} />;
+}
+
 const components: Components = {
   // The code element inside draws the whole block.
   pre: ({ children }) => <>{children}</>,
@@ -70,17 +92,16 @@ const components: Components = {
     return language === "mermaid" ? <Diagram code={text}>{block}</Diagram> : block();
   },
   a({ href, children }) {
-    // Links to local files cannot be opened from here; their text still names the file.
-    if (!href || !/^(https?|mailto):/.test(href)) return <code>{children}</code>;
+    if (!href || !/^(https?|mailto):/i.test(href)) return <FileLink href={href ?? ""}>{children}</FileLink>;
     return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
   },
   table: ({ children }) => <div className="table"><table>{children}</table></div>,
-  img: ({ src, alt }) => <NamedPicture src={typeof src === "string" ? src : ""} alt={alt ?? ""} />,
+  img: ({ src, alt }) => <ImageHere src={typeof src === "string" ? src : ""} alt={alt ?? ""} />,
 };
 
 const plugins = [remarkGfm];
-/** "C:" would be taken for a scheme. Only the service gets to see where a picture is. */
-const keepPaths = (url: string, key: string) => (key === "src" ? url : defaultUrlTransform(url));
+/** "C:" would be taken for a scheme. What isn't for the web goes to the service, never into an address here. */
+const keepPaths = (url: string, key: string) => (key === "src" || key === "href" ? url : defaultUrlTransform(url));
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (

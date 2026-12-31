@@ -428,10 +428,17 @@ pub async fn file_beside(machine: &str, log: &str, path: &Path) -> Option<Vec<u8
     hc::exec_bytes(&argv, Some(machine), Duration::from_secs(60)).await.ok()
 }
 
-/// A picture an answer names; `path` comes from [`crate::pictures::place_of`].
-pub async fn picture_file(machine: &str, path: &str) -> Option<Vec<u8>> {
-    let script = r#"[ -f "$1" ] && exec head -c 33554432 -- "$1""#;
-    let argv = ["sh", "-c", script, "sh", path].map(str::to_string);
+/// A file an answer names; `path` comes from [`crate::files::place_of`]. With a folder it has to be in
+/// there, also after following links.
+pub async fn read_file(machine: &str, folder: &str, path: &str) -> Option<Vec<u8>> {
+    const SCRIPT: &str = r#"
+        file=$1
+        if [ -n "$2" ]; then
+            folder=$(readlink -f -- "$2") && file=$(readlink -f -- "$1") || exit 1
+            case $file in "${folder%/}"/*) ;; *) exit 1 ;; esac
+        fi
+        [ -f "$file" ] && [ "$(wc -c < "$file")" -le 33554432 ] && exec cat -- "$file""#;
+    let argv = ["sh", "-c", SCRIPT, "sh", path, folder].map(str::to_string);
     hc::exec_bytes(&argv, Some(machine), Duration::from_secs(60)).await.ok()
 }
 
