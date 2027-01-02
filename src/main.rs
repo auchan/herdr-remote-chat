@@ -1,3 +1,4 @@
+use axum::serve::ListenerExt;
 use herdr_remote_chat::app::App;
 use herdr_remote_chat::auth::load_or_create_token;
 use herdr_remote_chat::config::{AccessMode, Config};
@@ -96,6 +97,8 @@ async fn run() -> Result<(), String> {
             signal_app.shutdown.send_replace(true);
         }
     });
+    // Each key and its echo are small, and must not wait for more to go with them.
+    let listener = listener.tap_io(|tcp| drop(tcp.set_nodelay(true)));
     axum::serve(listener, server::router(app.clone()))
         .with_graceful_shutdown(async move {
             let _ = stop.wait_for(|stopping| *stopping).await;

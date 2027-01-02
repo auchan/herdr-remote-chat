@@ -11,6 +11,8 @@ import type { IBufferCell, Terminal } from "@xterm/xterm";
 const BLANK = " \ufe0f";
 const FIRST = 0xe0100;
 const NUMBERED = 240;
+/** A picture may be told of a moment before it is there to be fetched. */
+const TRIES = 4;
 /** Enough for any screen and its history. */
 const MOST = 200;
 
@@ -76,13 +78,16 @@ export class PlacedPictures {
   private pictures = new Map<number, Picture>();
   /** One that comes in parts. */
   private coming: { control: Control; parts: string[] } | null = null;
+  /** How often each was asked for. */
+  private asked = new Map<number, number>();
   private canvas = document.createElement("canvas");
   private disposed = false;
   private decoder = new TextDecoder();
   /** The last cell of the output so far, whose marks may still come. */
   private rest = "";
 
-  constructor(private term: Terminal) {
+  /** `fetch` gives the sequences that brought a picture, or null if it isn't there. */
+  constructor(private term: Terminal, private fetch: (id: number) => Promise<Uint8Array | null>) {
     this.canvas.style.cssText = "position:absolute;top:0;left:0;pointer-events:none;z-index:1";
     term.element!.querySelector(".xterm-screen")!.append(this.canvas);
     term.parser.registerApcHandler({ final: "G" }, (data) => this.take(data));
@@ -98,14 +103,39 @@ export class PlacedPictures {
 
   /** The program's output, for the terminal. */
   read(bytes: Uint8Array, first: boolean): string {
-    if (first) [this.decoder, this.rest] = [new TextDecoder(), ""];
+    if (first) {
+      [this.decoder, this.rest] = [new TextDecoder(), ""];
+      this.asked.clear();
+    }
     const output = this.rest + this.decoder.decode(bytes, { stream: true });
     this.rest = /\u{10eeee}\p{M}*$/u.exec(output)?.[0] ?? "";
     return blanked(output.slice(0, output.length - this.rest.length));
   }
 
-  /** What the terminal was sent before this page opened it. */
-  learn(bytes: Uint8Array) {
+  /** The program sent these, perhaps in place of others. They are fetched once they are on screen. */
+  renew(ids: number[]) {
+    for (const id of ids) {
+      this.forget(id);
+      this.asked.delete(id);
+    }
+    this.term.refresh(0, this.term.rows - 1);
+  }
+
+  private async ask(id: number) {
+    const before = this.asked.get(id) ?? 0;
+    if (before >= TRIES) return;
+    this.asked.set(id, TRIES); // not again while it is on its way
+    const bytes = await this.fetch(id).catch(() => null);
+    if (this.disposed || this.pictures.has(id)) return;
+    if (bytes) return this.learn(bytes);
+    setTimeout(() => {
+      if (this.disposed || this.asked.get(id) !== TRIES) return;
+      this.asked.set(id, before + 1);
+      if (before + 1 < TRIES) this.term.refresh(0, this.term.rows - 1);
+    }, 1000);
+  }
+
+  private learn(bytes: Uint8Array) {
     for (const [, data] of new TextDecoder().decode(bytes).matchAll(/\x1b_G([^\x1b]*)\x1b\\/g)) this.take(data!);
   }
 
@@ -198,6 +228,7 @@ export class PlacedPictures {
           drawRun();
           run = tile && { x, length: 1, tile };
         }
+        if (tile && !this.pictures.has(tile.id)) void this.ask(tile.id);
         before = tile;
       }
       drawRun();

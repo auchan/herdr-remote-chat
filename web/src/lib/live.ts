@@ -3,8 +3,8 @@
 export interface LiveEvents {
   /** The program's output. Call `drawn` once it is on screen, which lets more come. */
   onOutput: (bytes: Uint8Array, first: boolean, drawn: () => void) => void;
-  /** Pictures the program sent before, which it won't send again. */
-  onPictures: (bytes: Uint8Array) => void;
+  /** The program sent these pictures, which are fetched apart from its output. */
+  onPictures: (ids: number[]) => void;
   onSize: (cols: number, rows: number) => void;
   /** What was typed waited too long for something else to be entered, and was thrown away. */
   onLost: () => void;
@@ -71,7 +71,8 @@ export class LiveConnection {
         this.fitting = cols === this.fits?.[0] && rows === this.fits[1];
         this.events.onSize(cols, rows);
       } else if (bytes[0] === PICTURES) {
-        this.events.onPictures(body);
+        const view = new DataView(body.buffer, body.byteOffset);
+        this.events.onPictures(Array.from({ length: body.length >> 2 }, (_, i) => view.getUint32(i * 4, true)));
       } else if (bytes[0] === OUTPUT) {
         this.events.onOutput(body, first, () => this.socket === socket && this.say({ ack: body.length }));
         if (first) this.events.onState("open");

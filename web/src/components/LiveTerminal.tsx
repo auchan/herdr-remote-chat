@@ -5,6 +5,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITheme, Terminal as Emulator } from "@xterm/xterm";
 import { Scaling } from "lucide-react";
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import { api } from "../lib/api";
 import { w } from "../lib/i18n";
 import { isTyping, LiveConnection, sequenceOf } from "../lib/live";
 import { PlacedPictures } from "../lib/placed";
@@ -51,6 +52,22 @@ function answerNothing(term: Emulator) {
   for (const id of [4, 10, 11, 12]) parser.registerOscHandler(id, (data) => data.includes("?"));
 }
 
+/** The emulator takes a tap for itself, and the browser then makes no click of it. Programs and links wait for one. */
+const TAP = "-xterm-gesturetap";
+
+function clickOn(term: Emulator, screen: Element, { pageX, pageY }: MouseEvent) {
+  const at = { bubbles: true, cancelable: true, view: window, detail: 1, clientX: pageX - scrollX, clientY: pageY - scrollY };
+  const input = term.textarea!;
+  // A phone's keyboard would come up with every tap. There, one types in the field below.
+  const quiet = touch.matches && document.activeElement !== input;
+  if (quiet) input.disabled = true;
+  screen.dispatchEvent(new MouseEvent("mousemove", at)); // finds the link there
+  screen.dispatchEvent(new MouseEvent("mousedown", { ...at, buttons: 1 }));
+  screen.dispatchEvent(new MouseEvent("mouseup", at));
+  screen.dispatchEvent(new MouseEvent("mouseleave"));
+  if (quiet) input.disabled = false;
+}
+
 export default function LiveTerminal({ address, shown, handle, onFail }: {
   address: string;
   /** Behind another tab it needs no connection. */
@@ -87,7 +104,7 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
     term.loadAddon(new ImageAddon());
-    const placed = new PlacedPictures(term);
+    const placed = new PlacedPictures(term, (id) => api.terminalPicture(address, id));
     // Phones are spared the graphics processor; there, and without WebGL, it is drawn as ordinary text.
     if (!touch.matches) {
       try {
@@ -133,6 +150,8 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
     // Ahead of the emulator, which only takes text.
     const place = host.current!;
     place.addEventListener("paste", paste, true);
+    const screen = term.element!.querySelector(".xterm-screen")!;
+    screen.addEventListener(TAP, (e) => clickOn(term, screen, e as MouseEvent));
     term.onData((data) => isTyping(data) && live.current?.link?.type(data));
 
     /** A cell at the chosen size. Measured only there: rounded to whole pixels, others would give another number of columns each time. */
@@ -184,7 +203,7 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
         if (first) term.reset();
         term.write(placed.read(bytes, first), drawn);
       },
-      onPictures: (bytes) => placed.learn(bytes),
+      onPictures: (ids) => placed.renew(ids),
       onLost: () => setLost((n) => n + 1),
       // In its turn: what came before is still for the old size.
       onSize: (cols, rows) => term.write("", () => {

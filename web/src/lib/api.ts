@@ -74,6 +74,11 @@ export const api = {
   bind: (address: string, filePath: string | null, folder?: string) => post<{ address: string }>("/api/bind", { address, filePath, folder }),
   send: (address: string, text: string, pictures: string[] = []) => post("/api/send", { address, text, pictures }),
   openFile: (address: string, path: string) => post<LinkedFile>("/api/open", { address, path }),
+  /** One in a terminal, as the program sent it. */
+  terminalPicture: async (address: string, id: number) => {
+    const response = await fetch(`/api/terminal/picture?${new URLSearchParams({ address, id: String(id) })}`, { redirect: "manual" });
+    return response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
+  },
   putPicture: (address: string, picture: Blob) => post<{ path: string }>(`/api/pictures?${new URLSearchParams({ address })}`, picture),
   keys: (address: string, keys: string[], expect: string[] = []) => post("/api/keys", { address, keys, expect }),
   seen: (address: string, turn: number) => post("/api/seen", { address, turn }),

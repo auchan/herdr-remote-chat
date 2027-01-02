@@ -84,6 +84,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/send", post(send))
         .route("/api/keys", post(keys))
         .route("/api/terminal", get(live_terminal))
+        .route("/api/terminal/picture", get(terminal_picture))
         .route("/api/interrupt", post(interrupt))
         .route("/api/end", post(end))
         .route("/api/seen", post(seen))
@@ -412,6 +413,22 @@ async fn live_terminal(
     let address = terminal(&app, &q.address)?.address;
     let shutdown = app.shutdown.subscribe();
     Ok(upgrade.max_message_size(4 << 20).on_upgrade(move |socket| live::serve(socket, app, address, shutdown)))
+}
+
+#[derive(Deserialize)]
+struct Placed {
+    address: String,
+    id: u32,
+}
+
+/// A picture in a terminal, as the sequences that brought it.
+async fn terminal_picture(State(app): Shared, Query(q): Query<Placed>) -> Result<Response, ApiError> {
+    let address = terminal(&app, &q.address)?.address;
+    let picture = app.graphics.one(&address, q.id);
+    let picture =
+        picture.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "file_gone", "This picture isn't there"))?;
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream"), (header::CACHE_CONTROL, "no-store")], picture)
+        .into_response())
 }
 
 #[derive(Deserialize)]

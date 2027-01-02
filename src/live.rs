@@ -6,6 +6,7 @@
 //! such as the desktop app, has it open, the second stream keeps to the size it already has.
 
 use crate::app::App;
+use crate::graphics::TakeOut;
 use crate::hc;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket};
@@ -24,7 +25,7 @@ pub(crate) const DATA: u8 = 0;
 pub(crate) const CREDIT: u8 = 1;
 pub(crate) const CLOSE: u8 = 2;
 const RESIZE: u8 = 3;
-/// Only to the page: pictures the terminal was sent before.
+/// Only to the page: the ids of pictures that were taken out of the output, and are there to be fetched.
 const PICTURES: u8 = 4;
 /// Typing that no person did: it leaves no draft to wait for, and the size alone.
 const AUTOMATIC: u8 = 6;
@@ -294,6 +295,7 @@ async fn follow(
     let mut sizing = Sizing::default();
     let mut asked_to_type = false;
     let mut typed = Typed::default();
+    let mut pictures = TakeOut::default();
     let mut ping = tokio::time::interval(PING);
     let tell = |kind: u8, payload: &[u8]| {
         let mut message = Vec::with_capacity(payload.len() + 1);
@@ -318,10 +320,6 @@ async fn follow(
                     };
                     if answer["id"] == WATCH {
                         watching = Some(opened as u32);
-                        let pictures = app.graphics.of(address);
-                        if !pictures.is_empty() {
-                            tell(PICTURES, &pictures)?;
-                        }
                     } else {
                         typing = Some(opened as u32);
                         // It may have had our size already, and then won't say so again.
@@ -341,7 +339,19 @@ async fn follow(
                     }
                 } else if watching == Some(channel) {
                     match kind {
-                        DATA => tell(DATA, &payload)?,
+                        DATA => {
+                            let (output, done, left_out) = pictures.read(&payload, app.graphics.keeps(address));
+                            if !done.is_empty() {
+                                tell(PICTURES, &done.iter().flat_map(|id| id.to_le_bytes()).collect::<Vec<_>>())?;
+                            }
+                            if !output.is_empty() {
+                                tell(DATA, &output)?;
+                            }
+                            // The page only answers for what it gets.
+                            if left_out > 0 {
+                                core.send(channel, CREDIT, &(left_out as u32).to_le_bytes()).await?;
+                            }
+                        }
                         RESIZE => if let Some(size) = size_of(&payload) {
                             sizing.changed(size);
                             tell(RESIZE, &payload)?;

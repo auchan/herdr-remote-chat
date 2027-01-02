@@ -5,7 +5,7 @@ use herdr_remote_chat::access::{LogLine, read_log_line};
 use herdr_remote_chat::app::App;
 use herdr_remote_chat::auth::Pairing;
 use herdr_remote_chat::config::{Config, valid_public_url};
-use herdr_remote_chat::graphics::Pictures;
+use herdr_remote_chat::graphics::{Pictures, TakeOut};
 use herdr_remote_chat::hc::{
     Applied, Snapshot, apply_event, is_valid_address, machines_from, terminal_from, terminals_of,
 };
@@ -696,4 +696,26 @@ fn claudes_suggested_reply_is_read_from_its_input() {
     for typed in ["", "hi", "h", "\x1b[38;2;1;2;3mhi\x1b[0m"] {
         assert_eq!(read(typed), None, "{typed:?}");
     }
+}
+
+#[test]
+fn placed_pictures_are_taken_out_of_the_output() {
+    let placed = "\x1b_Ga=T,U=1,i=7,f=100,c=4,r=2,m=1;AAAA\x1b\\\x1b_Gm=1;BBBB\x1b\\\x1b_Gm=0;CC\x1b\\";
+    let other = "\x1b_Ga=T,i=8,f=100;DDDD\x1b\\";
+    let output = format!("one\x1b[1m{placed}two{other}\x1b_Ga=d,d=I,i=3\x1b\\three\x1b[0m");
+    let rest = output.replace(placed, "");
+    for size in [1, 2, 3, 7, 50, 1000] {
+        let mut pictures = TakeOut::default();
+        let (mut out, mut done, mut left_out) = (Vec::new(), Vec::new(), 0);
+        for part in output.as_bytes().chunks(size) {
+            let (more, ids, bytes) = pictures.read(part, true);
+            out.extend(more);
+            done.extend(ids);
+            left_out += bytes;
+        }
+        assert_eq!(String::from_utf8(out).unwrap(), rest, "in parts of {size}");
+        assert_eq!((done, left_out), (vec![7], placed.len()), "in parts of {size}");
+    }
+    // Where nobody keeps them, they stay.
+    assert_eq!(TakeOut::default().read(output.as_bytes(), false), (output.into_bytes(), vec![], 0));
 }

@@ -2,6 +2,7 @@
 //!
 //! An agent sends a picture once, and afterwards only the characters that stand for it. herdr-core
 //! doesn't repeat it to those who open the terminal later, so what agents send is kept here for them.
+//! Pages also get it from here, by its id, rather than between the output, which would wait for it.
 
 use crate::app::App;
 use crate::live::{CALLS, CLOSE, CREDIT, Core, DATA};
@@ -29,6 +30,28 @@ fn find(bytes: &[u8], what: &[u8]) -> Option<usize> {
     bytes.windows(what.len()).position(|w| w == what)
 }
 
+/// What a sequence says about its picture.
+struct Control(String);
+
+impl Control {
+    fn of(sequence: &[u8]) -> Self {
+        let inner = &sequence[START.len()..sequence.len() - END.len()];
+        Self(String::from_utf8_lossy(inner.split(|b| *b == b';').next().unwrap_or_default()).into_owned())
+    }
+
+    fn value(&self, name: &str) -> Option<&str> {
+        self.0.split(',').filter_map(|part| part.split_once('=')).find(|(k, _)| *k == name).map(|(_, value)| value)
+    }
+
+    fn id(&self) -> Option<u32> {
+        self.value("i")?.parse().ok()
+    }
+
+    fn more(&self) -> bool {
+        self.value("m") == Some("1")
+    }
+}
+
 impl Pictures {
     pub fn read(&mut self, output: &[u8]) {
         self.rest.extend(output);
@@ -51,13 +74,9 @@ impl Pictures {
     }
 
     fn take(&mut self, sequence: &[u8]) {
-        let inner = &sequence[START.len()..sequence.len() - END.len()];
-        let control = String::from_utf8_lossy(inner.split(|b| *b == b';').next().unwrap_or_default());
-        let key = |name: &str| control.split(',').filter_map(|part| part.split_once('=')).find(|(k, _)| *k == name);
-        let value = |name: &str| key(name).map(|(_, value)| value);
-        let more = value("m") == Some("1");
-        let id = value("i").and_then(|id| id.parse::<u32>().ok());
-        match (value("a"), id) {
+        let control = Control::of(sequence);
+        let (more, id) = (control.more(), control.id());
+        match (control.value("a"), id) {
             (None, _) if self.coming.is_some() => {
                 let (_, bytes) = self.coming.as_mut().expect("checked");
                 bytes.extend(sequence);
@@ -80,7 +99,7 @@ impl Pictures {
                     bytes.extend(sequence);
                 }
             }
-            (Some("d"), id) => match value("d") {
+            (Some("d"), id) => match control.value("d") {
                 Some("A") => self.kept.clear(),
                 Some("I") => self.kept.retain(|(kept, _)| Some(*kept) != id),
                 _ => {}
@@ -101,14 +120,74 @@ impl Pictures {
     pub fn all(&self) -> Vec<u8> {
         self.kept.iter().flat_map(|(_, bytes)| bytes).copied().collect()
     }
+
+    pub fn one(&self, id: u32) -> Option<Vec<u8>> {
+        self.kept.iter().find(|(kept, _)| *kept == id).map(|(_, bytes)| bytes.clone())
+    }
+}
+
+/// Takes the pictures that are placed by characters out of a terminal's output.
+#[derive(Debug, Default)]
+pub struct TakeOut {
+    /// A sequence that hasn't ended, or what may become one.
+    rest: Vec<u8>,
+    /// The picture whose parts are coming.
+    coming: Option<u32>,
+}
+
+impl TakeOut {
+    /// The output without them, the ids of those that are complete, and how many bytes were left out.
+    /// Without `start` it only goes on with one it has begun.
+    pub fn read(&mut self, output: &[u8], start: bool) -> (Vec<u8>, Vec<u32>, usize) {
+        let had = self.rest.len() + output.len();
+        self.rest.extend(output);
+        let (mut out, mut done, mut from) = (Vec::with_capacity(output.len()), Vec::new(), 0);
+        while let Some(at) = find(&self.rest[from..], START).map(|i| from + i) {
+            out.extend(&self.rest[from..at]);
+            from = at;
+            let Some(end) = find(&self.rest[at..], END).map(|i| at + i + END.len()) else { break };
+            let sequence = &self.rest[at..end];
+            let control = Control::of(sequence);
+            let begins = start && control.value("a") == Some("T") && control.value("U") == Some("1");
+            if begins {
+                self.coming = control.id();
+            }
+            match self.coming.filter(|_| begins || control.value("a").is_none()) {
+                Some(id) if !control.more() => {
+                    done.push(id);
+                    self.coming = None;
+                }
+                Some(_) => {}
+                None => out.extend(sequence),
+            }
+            from = end;
+        }
+        let left = &self.rest[from..];
+        // What is no sequence goes on, but for an end that may be the start of one.
+        let keep = if left.starts_with(START) && left.len() <= MOST {
+            left.len()
+        } else {
+            (1..START.len()).rev().find(|n| left.ends_with(&START[..*n])).unwrap_or(0)
+        };
+        let until = self.rest.len() - keep;
+        out.extend(&self.rest[from..until]);
+        self.rest.drain(..until);
+        let left_out = had - self.rest.len() - out.len();
+        (out, done, left_out)
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct Graphics(Mutex<HashMap<String, Pictures>>);
 
 impl Graphics {
-    pub fn of(&self, address: &str) -> Vec<u8> {
-        self.0.lock().unwrap().get(address).map(Pictures::all).unwrap_or_default()
+    pub fn one(&self, address: &str, id: u32) -> Option<Vec<u8>> {
+        self.0.lock().unwrap().get(address)?.one(id)
+    }
+
+    /// Whether the pictures of this terminal are kept.
+    pub fn keeps(&self, address: &str) -> bool {
+        self.0.lock().unwrap().contains_key(address)
     }
 }
 
@@ -155,6 +234,7 @@ async fn follow(app: &App) -> Result<(), String> {
                     let answer: Value = serde_json::from_slice(&frame.payload).unwrap_or_default();
                     let address = answer["id"].as_u64().and_then(|id| calls.remove(&id));
                     if let (Some(address), Some(channel)) = (address, answer["result"]["channel"].as_u64()) {
+                        app.graphics.0.lock().unwrap().entry(address.clone()).or_default();
                         channels.insert(channel as u32, address);
                     }
                 } else if frame.kind == DATA {
