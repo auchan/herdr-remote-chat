@@ -10,7 +10,7 @@ use herdr_remote_chat::hc::{
     Applied, Snapshot, apply_event, is_valid_address, machines_from, terminal_from, terminals_of,
 };
 use herdr_remote_chat::launch::{agent_argv, command_of, found_in};
-use herdr_remote_chat::live::{Sizing, Typed, attached, styled_lines};
+use herdr_remote_chat::live::{Sizing, Typed, attached, styled};
 use herdr_remote_chat::parsers::Provider;
 use herdr_remote_chat::pictures::Sent;
 use herdr_remote_chat::server::{router, same_origin, shows};
@@ -482,7 +482,21 @@ fn a_terminal_keeps_its_size_while_someone_else_has_it_open() {
 #[test]
 fn only_text_and_colors_are_left_of_a_painted_screen() {
     let paint = "\x18\x1b[!p\x1b[?1004lold\x1b[H\x1b[2J\x1b[9G\x1bH\x1b]0;title\x07\x1b_Gimage\x1b\\\x1b[1;31mred\x1b[0m  \r\n\x1b(Bplain m\r\n\x1b[0m   \r\n\x1b[5;3H";
-    assert_eq!(styled_lines(paint), "\x1b[1;31mred\x1b[0m\nplain m");
+    assert_eq!(styled(paint, 0).text, "\x1b[1;31mred\x1b[0m\nplain m");
+}
+
+#[test]
+fn a_painted_screen_keeps_the_history_above_it() {
+    // Two lines of history, then room for a screen of three rows, then that screen.
+    let history = "\x1b[?1049l\x1b[H\x1b[2Jone\r\n\x1b[32mtwo\x1b[0m\r\n\r\n\r\n\r\n";
+    let screen = "\x1b[H\x1b[2J\x1b[9G\x1bHthree\r\n\r\nfive\x1b[3;5H";
+    let read = styled(&format!("{history}{screen}"), 2);
+    assert_eq!(read.text, "one\n\x1b[32mtwo\x1b[0m\nthree\n\nfive");
+    assert!(read.more && !read.full);
+    assert!(!styled(&format!("{history}{screen}"), 3).more);
+    // What the terminal kept from before a full-screen program isn't that program's.
+    let read = styled(&format!("{history}{screen}\x1b[?1049h\x1b[Hagent\r\n"), 2);
+    assert_eq!((read.text.as_str(), read.full, read.more), ("agent", true, false));
 }
 
 #[test]

@@ -33,7 +33,8 @@ export interface Chat {
   match: ChatUpdate["match"];
   more: boolean;
   messages: Message[];
-  screen: { hash: string; text: string; terminal: boolean } | null;
+  /** `full`: the program has the whole screen and keeps what was before to itself. `more`: there is history to fetch. */
+  screen: { hash: string; text: string; full: boolean; more: boolean; terminal: boolean } | null;
   /** There was a conversation to show at some point. */
   hadChat: boolean;
   outgoing: Outgoing[];
@@ -175,8 +176,8 @@ function applyUpdate(update: SyncUpdate) {
       };
     });
   }
-  for (const { address, hash, text } of update.screens ?? []) {
-    updateChat(address, () => ({ screen: { hash, text, terminal: inTerminal(state, address) } }));
+  for (const { address, hash, text, full, more } of update.screens ?? []) {
+    updateChat(address, () => ({ screen: { hash, text, full, more, terminal: inTerminal(state, address) } }));
   }
 }
 

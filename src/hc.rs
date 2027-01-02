@@ -391,9 +391,9 @@ const QUICK: Duration = Duration::from_secs(8);
 
 // `--` keeps text that starts with a dash from being read as an option.
 
-pub async fn read_screen(address: &str, history: u32) -> Result<String, Failure> {
-    let lines = history.min(400).to_string();
-    let text = hc(&["read", "--lines", &lines, "--", address], QUICK).await?;
+/// Without history: to read that, `hc` scrolls full-screen programs, in front of whoever is there.
+pub async fn read_screen(address: &str) -> Result<String, Failure> {
+    let text = hc(&["read", "--lines", "0", "--", address], QUICK).await?;
     Ok(text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim_end().to_string())
 }
 

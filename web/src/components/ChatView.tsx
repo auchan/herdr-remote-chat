@@ -1,6 +1,5 @@
 import { CircleX, Columns2, Ellipsis, History, Maximize2, MessageSquareText, Minimize2, PanelLeft, Rows2, SquareTerminal, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { parseAnsi } from "../lib/ansi";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../lib/api";
 import { dragTerminal } from "../lib/drag";
 import { projectOf, providerName, tidyPath } from "../lib/format";
@@ -16,34 +15,12 @@ import type { LiveHandle } from "./LiveTerminal";
 import { Menu, MenuItem } from "./Menu";
 import { ProviderIcon } from "./ProviderIcon";
 import { SessionPicker } from "./SessionPicker";
+import { TextTerminal } from "./TextTerminal";
 import { Transcript } from "./Transcript";
 import { IconButton, Spinner } from "./ui";
 
 // The emulator is large, and many visits never need it.
 const LiveTerminal = lazy(() => import("./LiveTerminal"));
-
-function ScreenView({ text }: { text: string | null }) {
-  const box = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
-  const spans = useMemo(() => parseAnsi(text ?? ""), [text]);
-  useLayoutEffect(() => {
-    if (pinned.current) box.current?.scrollTo({ top: box.current.scrollHeight });
-  }, [text]);
-  return (
-    <div
-      ref={box}
-      className="min-h-0 flex-1 overflow-auto overscroll-contain"
-      onScroll={(e) => {
-        const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
-        pinned.current = scrollHeight - scrollTop - clientHeight < 60;
-      }}
-    >
-      {text === null ?
-        <p className="p-6 text-sm text-faint">{w.readingTerminal}</p>
-      : <pre className="w-max min-w-full px-4 py-4 font-mono text-[length:var(--screen-size)] leading-(--screen-line) font-(--screen-weight) text-(--screen) @xl:px-6">{spans.length ? spans.map((s, i) => <span key={i} style={s.style}>{s.text}</span>) : w.blank}</pre>}
-    </div>
-  );
-}
 
 /** Split, zoom and close. */
 export function PaneButtons({ id }: { id: number }) {
@@ -211,7 +188,7 @@ export function ChatView({ terminal, pane, onShowList }: { terminal: Terminal; p
         <Suspense fallback={<p className="flex-1 p-6 text-sm text-faint">{w.connecting}</p>}>
           <LiveTerminal key={address} address={address} rowsOfStep={agent === "claude-code" ? 3 : 1} shown={shown} handle={typing} onFail={() => showAsText(address)} />
         </Suspense>
-      : showScreen ? <ScreenView key={address} text={chat.screen?.text ?? null} />
+      : showScreen ? <TextTerminal key={address} address={address} chat={chat} />
       : starting || (fresh && nothing) ? <NewChat agent={agent!} terminal={terminal} starting={starting !== undefined} />
       : loading ? <p className="flex-1 p-6 text-center text-sm text-faint">{w.loadingChat}</p>
       : <Transcript key={address} terminal={terminal} chat={chat} />}

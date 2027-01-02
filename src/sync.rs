@@ -5,7 +5,7 @@
 use crate::access;
 use crate::app::App;
 use crate::hc::{self, Terminal};
-use crate::live;
+use crate::live::{self, Styled};
 use crate::parsers::{self, ChatMessage, Provider, SessionReader};
 use crate::remote::{self, Found};
 use crate::sessions::{MatchKind, SessionMatch};
@@ -20,6 +20,8 @@ use tokio::task::JoinSet;
 pub const HOLD: Duration = Duration::from_secs(25);
 const TICK: Duration = Duration::from_millis(300);
 const PAGE: usize = 150;
+/// Lines above a terminal's screen that come with it. The page asks for more as one scrolls.
+const HISTORY: u32 = 200;
 const NO_SESSION: &str = "none";
 /// Nor can there be one: nothing was said yet.
 const NEW_SESSION: &str = "new";
@@ -44,7 +46,7 @@ pub struct View {
     pub rev: u64,
     /// Hash of the screen the client shows.
     pub screen: String,
-    /// The client shows the terminal itself, so it needs the screen and its history.
+    /// The client shows the terminal itself, so it needs the screen.
     pub terminal: bool,
     /// It follows the terminal on a connection of its own, see [`crate::live`].
     pub live: bool,
@@ -98,6 +100,9 @@ pub struct Screen {
     pub address: String,
     pub hash: String,
     pub text: String,
+    /// See [`live::Styled`].
+    pub full: bool,
+    pub more: bool,
 }
 
 impl Update {
@@ -266,18 +271,17 @@ pub fn earlier_messages(app: &App, terminal: &Terminal, before: u64, epoch: Opti
 
 /// `plain` is for finding the options in it.
 async fn changed_screen(terminal: Terminal, at: View, plain: bool) -> Option<Screen> {
-    let history = if at.terminal { 200 } else { 0 };
-    let styled = if plain { None } else { live::read_styled(&terminal.address, history).await.ok() };
-    let read = match styled {
-        Some(text) => Ok(text),
-        None => hc::read_screen(&terminal.address, history).await,
-    };
-    let text = match read {
-        Ok(text) => text,
-        Err(e) => format!("Cannot read the terminal: {}", e.message),
+    let styled = if plain { None } else { live::read_styled(&terminal.address, HISTORY).await.ok() };
+    let Styled { text, full, more } = match styled {
+        Some(screen) => screen,
+        None => {
+            let read = hc::read_screen(&terminal.address).await;
+            let text = read.unwrap_or_else(|e| format!("Cannot read the terminal: {}", e.message));
+            Styled { text, full: false, more: false }
+        }
     };
     let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
+    (&text, full, more).hash(&mut hasher);
     let hash = format!("{:x}", hasher.finish());
-    (hash != at.screen).then_some(Screen { address: terminal.address, hash, text })
+    (hash != at.screen).then_some(Screen { address: terminal.address, hash, text, full, more })
 }

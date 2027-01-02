@@ -13,6 +13,7 @@ import {
 const ONE_PANE: Layout = { id: 1, address: null };
 import { findPrompt } from "./prompt";
 import { blanked, readCommand, tileOf } from "./placed";
+import { asText, linesAbove, messagesAbove } from "./scrollback";
 import { sameMessage, countDiff, mergeMessages, summarize, toTurns } from "./turns";
 import type { Message, Space, Terminal, ToolCall } from "./types";
 
@@ -362,4 +363,19 @@ test("characters stand for the cells of a picture", () => {
   expect(tileOf(at("\u0305\u0305\u030e"), 5, null)?.id).toBe(2 * 2 ** 24 + 5);
   expect(blanked("a\u{10eeee}\u0305|e\u0301")).toBe(`a${at("\u0305")}|e\u0301`);
   expect(readCommand("a=T,U=1,i=7;abc=")).toEqual([{ a: "T", U: "1", i: "7" }, "abc="]);
+});
+
+test("history that is fetched goes above what is shown, also when more came since", () => {
+  const all = Array.from({ length: 300 }, (_, i) => (i % 3 ? `\x1b[3${i % 8}mline ${i}\x1b[0m` : ""));
+  const shown = all.slice(200, 280).join("\n");
+  expect(linesAbove(all.slice(50).join("\n"), shown)).toBe(all.slice(50, 200).join("\n"));
+  expect(linesAbove(shown, shown)).toBe("");
+  expect(linesAbove("something else", shown)).toBeNull();
+});
+
+test("above a full screen comes what was said before the first message on it", () => {
+  const messages: Message[] = [{ id: 1, role: "user", text: "please look at this" }, say(2, "**Found** the cause of it"), use(3), say(4, "All of it is fixed now")];
+  expect(messagesAbove(messages, "● \x1b[1mFound\x1b[0m the\n  cause of it\n\n● All of it is fixed now").map((m) => m.id)).toEqual([1]);
+  expect(messagesAbove(messages, "nothing of it")).toBe(messages);
+  expect(plainText(asText(use(5, { name: "Bash", target: "ls\n-l" }), "[Image]"))).toBe("● Bash ls");
 });

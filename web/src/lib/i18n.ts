@@ -82,6 +82,7 @@ export const en = {
   enter: "Enter",
 
   readingTerminal: "Reading the terminal",
+  screenBelow: "The screen now",
   blank: "(blank)",
   keyNotSent: "The key wasn't sent",
   back: "Back",
@@ -375,6 +376,7 @@ export const zh: typeof en = {
   enter: "回车",
 
   readingTerminal: "正在读取终端",
+  screenBelow: "当前屏幕",
   blank: "（空白）",
   keyNotSent: "按键没有发送",
   back: "返回",

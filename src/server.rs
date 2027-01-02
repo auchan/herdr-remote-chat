@@ -85,6 +85,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/keys", post(keys))
         .route("/api/terminal", get(live_terminal))
         .route("/api/terminal/picture", get(terminal_picture))
+        .route("/api/terminal/history", get(terminal_history))
         .route("/api/interrupt", post(interrupt))
         .route("/api/end", post(end))
         .route("/api/seen", post(seen))
@@ -442,6 +443,20 @@ async fn terminal_picture(State(app): Shared, Query(q): Query<Placed>) -> Result
 }
 
 #[derive(Deserialize)]
+struct Lines {
+    address: String,
+    lines: u32,
+}
+
+/// The screen with this much history above it, for the view as text.
+async fn terminal_history(State(app): Shared, Query(q): Query<Lines>) -> Reply {
+    let address = terminal(&app, &q.address)?.address;
+    let read = live::read_styled(&address, q.lines.min(20_000)).await;
+    let screen = read.map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "hc", e))?;
+    Ok(Json(json!({ "text": screen.text, "more": screen.more })))
+}
+
+#[derive(Deserialize)]
 struct Listing {
     address: String,
     /// Of every folder, not only the terminal's.
@@ -673,7 +688,7 @@ async fn keys(State(app): Shared, Json(body): Json<Keys>) -> Reply {
         return Err(ApiError::bad_request("bad_key", "This key cannot be sent"));
     }
     if !body.expect.is_empty() {
-        let screen = hc::read_screen(&body.address, 0).await?;
+        let screen = hc::read_screen(&body.address).await?;
         if !shows(&screen, &body.expect) {
             return Err(ApiError::new(StatusCode::CONFLICT, "stale", "The terminal has changed. Check it again."));
         }
@@ -735,7 +750,7 @@ fn agent(app: &App, address: &str) -> Result<(Terminal, Provider), ApiError> {
 }
 
 async fn settings_of(app: &Arc<App>, terminal: Terminal, provider: Provider) -> Result<Settings, ApiError> {
-    let screen = hc::read_screen(&terminal.address, 0).await?;
+    let screen = hc::read_screen(&terminal.address).await?;
     let app = app.clone();
     blocking(move || app.settings_of(&terminal, provider, &screen)).await
 }
@@ -750,7 +765,8 @@ async fn suggestion(State(app): Shared, Query(q): Query<Target>) -> Reply {
     let (terminal, provider) = agent(&app, &q.address)?;
     let mut found = None;
     if provider == Provider::Claude && !terminal.is_busy() {
-        found = live::read_styled(&terminal.address, 0).await.ok().and_then(|screen| controls::suggestion(&screen));
+        found =
+            live::read_styled(&terminal.address, 0).await.ok().and_then(|screen| controls::suggestion(&screen.text));
     }
     Ok(Json(json!({ "text": found })))
 }

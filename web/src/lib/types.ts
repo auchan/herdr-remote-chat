@@ -118,7 +118,7 @@ export interface SyncUpdate {
   agents?: { rev: number; terminals: Terminal[]; spaces: Space[]; machines?: Machine[]; error: string | null };
   access?: AccessStatus & { rev: number };
   chats?: ChatUpdate[];
-  screens?: { address: string; hash: string; text: string }[];
+  screens?: { address: string; hash: string; text: string; full: boolean; more: boolean }[];
 }
 
 /** What the page has, so that the service sends only what differs. */

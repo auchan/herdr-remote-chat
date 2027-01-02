@@ -74,6 +74,8 @@ export const api = {
   bind: (address: string, filePath: string | null, folder?: string) => post<{ address: string }>("/api/bind", { address, filePath, folder }),
   send: (address: string, text: string, pictures: string[] = []) => post("/api/send", { address, text, pictures }),
   openFile: (address: string, path: string) => post<LinkedFile>("/api/open", { address, path }),
+  /** A terminal's screen with this many lines above it. */
+  terminalHistory: (address: string, lines: number) => get<{ text: string; more: boolean }>("/api/terminal/history", { address, lines: String(lines) }),
   /** One in a terminal, as the program sent it. */
   terminalPicture: async (address: string, id: number) => {
     const response = await fetch(`/api/terminal/picture?${new URLSearchParams({ address, id: String(id) })}`, { redirect: "manual" });

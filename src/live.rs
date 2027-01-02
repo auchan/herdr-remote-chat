@@ -494,7 +494,7 @@ pub async fn paste(address: &str, pictures: &[String], text: &str) -> Result<Pas
     let Some(channel) = typing["channel"].as_u64().filter(|_| typing["automatic_input"] == true) else {
         return Ok(Pasted::Unsupported);
     };
-    let screen = async || hc::read_screen(address, 0).await.map(|s| attached(&s)).map_err(|e| e.message);
+    let screen = async || hc::read_screen(address).await.map(|s| attached(&s)).map_err(|e| e.message);
     let pasted = |text: &str| format!("\x1b[200~{text}\x1b[201~").into_bytes();
     let mut all = Pasted::Taken;
     for picture in pictures {
@@ -529,30 +529,71 @@ pub fn attached(screen: &str) -> Vec<String> {
     pairs.filter(|(a, b)| a.ends_with("[Image") || *b == "media").map(|(a, b)| format!("{a} {b}")).collect()
 }
 
-/// The screen and some history as lines of text with their colors (SGR codes), and nothing else.
-pub async fn read_styled(address: &str, history: u32) -> Result<String, String> {
+/// What a terminal shows, as lines of text with their colors (SGR codes) and nothing else.
+pub struct Styled {
+    pub text: String,
+    /// The program has the whole screen and keeps what was before to itself.
+    pub full: bool,
+    /// There may be more history than was asked for.
+    pub more: bool,
+}
+
+/// The screen and up to `history` lines above it.
+pub async fn read_styled(address: &str, history: u32) -> Result<Styled, String> {
+    /// herdr-core sends a paint in parts of this size, and a last one that is smaller.
+    const PART: usize = 16 << 10;
+    /// For a paint that fills its last part.
+    const NO_MORE: Duration = Duration::from_millis(500);
+
     let mut core = Core::connect().await?;
     core.watch(address, history).await?;
-    let first = async {
-        while let Some(frame) = core.frames.recv().await {
+    let mut paint = Vec::new();
+    let whole = async {
+        loop {
+            let frame = match timeout(if paint.is_empty() { HELLO } else { NO_MORE }, core.frames.recv()).await {
+                Ok(frame) => frame.ok_or("lost herdr-core")?,
+                Err(_) if !paint.is_empty() => return Ok(()),
+                Err(_) => return Err("herdr-core does not respond".to_string()),
+            };
             if frame.channel == CALLS {
                 let answer: Value = serde_json::from_slice(&frame.payload).unwrap_or_default();
                 if let Some(message) = answer["error"]["message"].as_str() {
                     return Err(message.to_string());
                 }
             } else if frame.kind == DATA {
-                // herdr-core draws everything there is before it goes on with what is new.
-                return Ok(styled_lines(&String::from_utf8_lossy(&frame.payload)));
+                paint.extend(&frame.payload);
+                if frame.payload.len() < PART {
+                    return Ok(());
+                }
+                core.send(frame.channel, CREDIT, &(PART as u32).to_le_bytes()).await?;
             }
         }
-        Err("lost herdr-core".to_string())
     };
-    timeout(HELLO, first).await.map_err(|_| "herdr-core does not respond".to_string())?
+    timeout(HELLO, whole).await.map_err(|_| "herdr-core does not respond".to_string())??;
+    Ok(styled(&String::from_utf8_lossy(&paint), history))
+}
+
+/// A paint is the history, as many empty lines as the screen is high, and then the screen.
+pub fn styled(paint: &str, history: u32) -> Styled {
+    const CLEAR: &str = "\x1b[2J";
+    if let Some((_, screen)) = paint.rsplit_once("\x1b[?1049h") {
+        return Styled { text: styled_lines(screen), full: true, more: false };
+    }
+    let mut parts = paint.rsplitn(3, CLEAR);
+    let screen = parts.next().unwrap_or_default();
+    let before = parts.next().filter(|_| parts.next().is_some()).unwrap_or_default();
+    let rows = screen.matches('\n').count() + 1;
+    let lines = before.matches('\n').count().saturating_sub(rows);
+    let mut text = styled_lines(&before.split_inclusive('\n').take(lines).collect::<String>());
+    if lines > 0 {
+        text.push_str("\x1b[0m\n");
+    }
+    text.push_str(&styled_lines(screen));
+    Styled { text, full: false, more: history > 0 && lines >= history as usize }
 }
 
 /// Drops every control code but the colors, and empty lines at the end.
-pub fn styled_lines(paint: &str) -> String {
-    let paint = paint.rsplit("\x1b[2J").next().unwrap_or(paint);
+fn styled_lines(paint: &str) -> String {
     let mut out = String::with_capacity(paint.len());
     let mut chars = paint.chars().peekable();
     while let Some(c) = chars.next() {

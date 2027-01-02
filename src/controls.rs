@@ -433,7 +433,7 @@ pub struct Hand<'a> {
 
 impl Hand<'_> {
     async fn screen(&self) -> Result<String, Trouble> {
-        Ok(hc::read_screen(self.address, 0).await?)
+        Ok(hc::read_screen(self.address).await?)
     }
 
     async fn press(&self, key: &str, times: usize) -> Result<(), Trouble> {
