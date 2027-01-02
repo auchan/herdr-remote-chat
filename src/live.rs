@@ -10,6 +10,7 @@ use crate::graphics::TakeOut;
 use crate::hc;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket};
+use flate2::{Compress, Compression, FlushCompress};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -27,6 +28,8 @@ pub(crate) const CLOSE: u8 = 2;
 const RESIZE: u8 = 3;
 /// Only to the page: the ids of pictures that were taken out of the output, and are there to be fetched.
 const PICTURES: u8 = 4;
+/// Only to the page: output as [`Packed`] makes it.
+const PACKED: u8 = 5;
 /// Typing that no person did: it leaves no draft to wait for, and the size alone.
 const AUTOMATIC: u8 = 6;
 /// Channel 0 carries the calls and their answers.
@@ -254,8 +257,41 @@ impl Sizing {
     }
 }
 
+/// Output for a page that can unpack it. Full-screen programs write much the same again and again,
+/// so each part is packed with what came before in mind, and can be unpacked as soon as it is there.
+pub struct Packed(Compress);
+
+impl Default for Packed {
+    fn default() -> Self {
+        Self(Compress::new(Compression::default(), false))
+    }
+}
+
+impl Packed {
+    pub fn pack(&mut self, output: &[u8]) -> Vec<u8> {
+        let mut packed = Vec::with_capacity(output.len() / 2 + 64);
+        let before = self.0.total_in();
+        loop {
+            let done = (self.0.total_in() - before) as usize;
+            // It only fails where there is nothing left to do.
+            let _ = self.0.compress_vec(&output[done..], &mut packed, FlushCompress::Sync);
+            let all = (self.0.total_in() - before) as usize == output.len();
+            if all && packed.len() < packed.capacity() {
+                return packed;
+            }
+            packed.reserve(output.len() / 2 + 64);
+        }
+    }
+}
+
 /// Serves one viewer until either side goes away.
-pub async fn serve(socket: WebSocket, app: Arc<App>, address: String, mut shutdown: watch::Receiver<bool>) {
+pub async fn serve(
+    socket: WebSocket,
+    app: Arc<App>,
+    address: String,
+    packed: bool,
+    mut shutdown: watch::Receiver<bool>,
+) {
     let (mut sink, mut page) = socket.split();
     // What waits here is limited by the credit herdr-core has, which the page renews.
     let (out, mut waiting) = mpsc::unbounded_channel::<Message>();
@@ -267,7 +303,7 @@ pub async fn serve(socket: WebSocket, app: Arc<App>, address: String, mut shutdo
         }
         let _ = sink.close().await;
     });
-    let work = follow(&app, &address, &out, &mut page);
+    let work = follow(&app, &address, packed, &out, &mut page);
     let ended = tokio::select! {
         ended = work => ended,
         _ = shutdown.wait_for(|stop| *stop) => Ok(()),
@@ -286,6 +322,7 @@ pub async fn serve(socket: WebSocket, app: Arc<App>, address: String, mut shutdo
 async fn follow(
     app: &App,
     address: &str,
+    packed: bool,
     out: &mpsc::UnboundedSender<Message>,
     page: &mut (impl StreamExt<Item = Result<Message, axum::Error>> + Unpin),
 ) -> Result<(), String> {
@@ -296,6 +333,7 @@ async fn follow(
     let mut asked_to_type = false;
     let mut typed = Typed::default();
     let mut pictures = TakeOut::default();
+    let mut packed = packed.then(Packed::default);
     let mut ping = tokio::time::interval(PING);
     let tell = |kind: u8, payload: &[u8]| {
         let mut message = Vec::with_capacity(payload.len() + 1);
@@ -345,7 +383,10 @@ async fn follow(
                                 tell(PICTURES, &done.iter().flat_map(|id| id.to_le_bytes()).collect::<Vec<_>>())?;
                             }
                             if !output.is_empty() {
-                                tell(DATA, &output)?;
+                                match &mut packed {
+                                    Some(packed) => tell(PACKED, &packed.pack(&output))?,
+                                    None => tell(DATA, &output)?,
+                                }
                             }
                             // The page only answers for what it gets.
                             if left_out > 0 {

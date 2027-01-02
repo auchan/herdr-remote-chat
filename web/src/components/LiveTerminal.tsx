@@ -70,14 +70,16 @@ function clickOn(term: Emulator, screen: Element, { pageX, pageY }: MouseEvent) 
 
 /**
  * Programs that scroll by themselves are told in steps of the wheel. The emulator tells one for each
- * row the finger moves, though a step may be worth several, and none once the finger is lifted. Here
- * what they show moves as far as the finger, and glides on.
+ * row the finger moves and one for each turn of the wheel, whatever a step is worth to the program,
+ * and none once the finger is lifted. Here what they show moves as far as a page would.
  */
-function scrollByFinger(term: Emulator, screen: Element, rowsOfStep: () => number, send: (steps: () => void) => void) {
+function scrollAsFar(term: Emulator, screen: Element, rowsOfStep: () => number, send: (steps: () => void) => void) {
   /** Steps in between go together, for the program then draws once for all of them. */
   const PAUSE = 40;
   let [moved, x, y] = [0, 0, 0];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** The steps are made as turns of the wheel, which the emulator puts in the program's terms. */
+  let telling = false;
   const tell = () => {
     timer = undefined;
     const row = term.dimensions?.css.cell.height;
@@ -86,19 +88,35 @@ function scrollByFinger(term: Emulator, screen: Element, rowsOfStep: () => numbe
     moved -= steps * row! * rowsOfStep();
     const step = { bubbles: true, cancelable: true, clientX: x, clientY: y, deltaMode: WheelEvent.DOM_DELTA_LINE, deltaY: Math.sign(steps) };
     send(() => {
+      telling = true;
       for (let i = 0; i < Math.abs(steps); i++) screen.dispatchEvent(new WheelEvent("wheel", step));
+      telling = false;
     });
     timer = setTimeout(tell, PAUSE);
   };
+  /** Whether the program is told, rather than the history here being scrolled. */
+  const told = () => term.modes.mouseTrackingMode !== "none" && term.modes.mouseTrackingMode !== "x10";
+  const move = (by: number) => {
+    if (by * moved < 0) moved = 0; // the other way at once
+    moved += by;
+    if (!timer) tell();
+  };
   // Ahead of the emulator, which would tell its own.
+  term.element!.addEventListener("wheel", (e) => {
+    if (telling || !told() || !e.deltaY || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    [x, y] = [e.clientX, e.clientY];
+    const row = term.dimensions?.css.cell.height ?? 0;
+    move(e.deltaY * (e.deltaMode === WheelEvent.DOM_DELTA_LINE ? row : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? row * term.rows : 1));
+  }, { capture: true, passive: false });
   term.element!.addEventListener("-xterm-gesturestart", () => (moved = 0), true);
   term.element!.addEventListener("-xterm-gesturechange", (e) => {
-    if (term.modes.mouseTrackingMode === "none" || term.modes.mouseTrackingMode === "x10") return;
+    if (!told()) return;
     e.stopPropagation();
     const { translationY, clientX, clientY } = e as MouseEvent & { translationY: number };
     if (clientX !== undefined) [x, y] = [clientX, clientY]; // gliding, it has no place
-    moved -= translationY;
-    if (!timer) tell();
+    move(-translationY);
   }, true);
   return () => clearTimeout(timer);
 }
@@ -197,7 +215,7 @@ export default function LiveTerminal({ address, rowsOfStep, shown, handle, onFai
       if (together === null) live.current?.link?.type(data);
       else together += data;
     });
-    const stopScrolling = scrollByFinger(term, screen, () => rows.current, (steps) => {
+    const stopScrolling = scrollAsFar(term, screen, () => rows.current, (steps) => {
       together = "";
       steps();
       if (together) live.current?.link?.type(together);

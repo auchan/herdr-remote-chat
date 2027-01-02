@@ -1,5 +1,7 @@
 // The connection of one live terminal. It carries the program's own output, so an emulator can draw it.
 
+import { Inflate } from "fflate";
+
 export interface LiveEvents {
   /** The program's output. Call `drawn` once it is on screen, which lets more come. */
   onOutput: (bytes: Uint8Array, first: boolean, drawn: () => void) => void;
@@ -11,7 +13,26 @@ export interface LiveEvents {
   onState: (state: "connecting" | "open" | "ended" | "failed") => void;
 }
 
-const [OUTPUT, SIZE, PICTURES] = [0, 3, 4];
+const [OUTPUT, SIZE, PICTURES, PACKED] = [0, 3, 4, 5];
+
+/** Unpacks output, of which each part builds on those before. */
+export function unpacker(): (packed: Uint8Array) => Uint8Array {
+  let parts: Uint8Array[] = [];
+  const inflate = new Inflate((part) => parts.push(part));
+  return (packed) => {
+    parts = [];
+    inflate.push(packed);
+    if (parts.length === 1) return parts[0]!;
+    const all = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+    let at = 0;
+    for (const part of parts) {
+      all.set(part, at);
+      at += part.length;
+    }
+    return all;
+  };
+}
+
 /** Without a single byte in so many tries, something on the way doesn't let it through. */
 const TRIES = 3;
 
@@ -42,12 +63,13 @@ export class LiveConnection {
   private open() {
     clearTimeout(this.retry);
     this.events.onState("connecting");
-    const url = new URL(`/api/terminal?address=${encodeURIComponent(this.address)}`, location.href);
+    const url = new URL(`/api/terminal?address=${encodeURIComponent(this.address)}&packed=true`, location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(url);
     this.socket = socket;
     socket.binaryType = "arraybuffer";
     let first = true;
+    const unpack = unpacker();
     socket.onopen = () => {
       if (this.fitting) this.say("fit");
       if (this.fits) this.say({ size: this.fits });
@@ -63,7 +85,7 @@ export class LiveConnection {
         return;
       }
       const bytes = new Uint8Array(data as ArrayBuffer);
-      const body = bytes.subarray(1);
+      const body = bytes[0] === PACKED ? unpack(bytes.subarray(1)) : bytes.subarray(1);
       if (bytes[0] === SIZE) {
         const view = new DataView(body.buffer, body.byteOffset);
         const [cols, rows] = [view.getUint16(0, true), view.getUint16(2, true)];
@@ -73,7 +95,7 @@ export class LiveConnection {
       } else if (bytes[0] === PICTURES) {
         const view = new DataView(body.buffer, body.byteOffset);
         this.events.onPictures(Array.from({ length: body.length >> 2 }, (_, i) => view.getUint32(i * 4, true)));
-      } else if (bytes[0] === OUTPUT) {
+      } else if (bytes[0] === OUTPUT || bytes[0] === PACKED) {
         this.events.onOutput(body, first, () => this.socket === socket && this.say({ ack: body.length }));
         if (first) this.events.onState("open");
         first = false;

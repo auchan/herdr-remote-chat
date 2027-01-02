@@ -401,9 +401,17 @@ pub fn same_origin(headers: &HeaderMap) -> bool {
     site.is_some() && site == text(header::HOST)
 }
 
+#[derive(Deserialize)]
+struct Live {
+    address: String,
+    /// The page can unpack the output. One from before an update can't.
+    #[serde(default)]
+    packed: bool,
+}
+
 async fn live_terminal(
     State(app): Shared,
-    Query(q): Query<Target>,
+    Query(q): Query<Live>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
@@ -412,7 +420,9 @@ async fn live_terminal(
     }
     let address = terminal(&app, &q.address)?.address;
     let shutdown = app.shutdown.subscribe();
-    Ok(upgrade.max_message_size(4 << 20).on_upgrade(move |socket| live::serve(socket, app, address, shutdown)))
+    Ok(upgrade
+        .max_message_size(4 << 20)
+        .on_upgrade(move |socket| live::serve(socket, app, address, q.packed, shutdown)))
 }
 
 #[derive(Deserialize)]

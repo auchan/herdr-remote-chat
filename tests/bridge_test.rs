@@ -719,3 +719,21 @@ fn placed_pictures_are_taken_out_of_the_output() {
     // Where nobody keeps them, they stay.
     assert_eq!(TakeOut::default().read(output.as_bytes(), false), (output.into_bytes(), vec![], 0));
 }
+
+#[test]
+fn packed_output_can_be_unpacked_part_by_part() {
+    use flate2::{Decompress, FlushDecompress};
+    let mut packed = herdr_remote_chat::live::Packed::default();
+    let mut unpack = Decompress::new(false);
+    let noise = |n: u32| (0..n).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect::<Vec<u8>>();
+    let screen = "\x1b[3;1H\x1b[38;5;20msome words of a screen 终端".repeat(200).into_bytes();
+    let mut sizes = Vec::new();
+    for part in [b"x".to_vec(), screen.clone(), noise(70_000), screen.clone(), screen, noise(1), noise(300)] {
+        let sent = packed.pack(&part);
+        let mut got = Vec::with_capacity(part.len() + 1);
+        unpack.decompress_vec(&sent, &mut got, FlushDecompress::Sync).unwrap();
+        assert!(got == part, "a part of {}", part.len());
+        sizes.push(sent.len());
+    }
+    assert!(sizes[4] < 200, "the same again takes {}", sizes[4]);
+}
