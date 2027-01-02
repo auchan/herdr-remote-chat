@@ -68,8 +68,45 @@ function clickOn(term: Emulator, screen: Element, { pageX, pageY }: MouseEvent) 
   if (quiet) input.disabled = false;
 }
 
-export default function LiveTerminal({ address, shown, handle, onFail }: {
+/**
+ * Programs that scroll by themselves are told in steps of the wheel. The emulator tells one for each
+ * row the finger moves, though a step may be worth several, and none once the finger is lifted. Here
+ * what they show moves as far as the finger, and glides on.
+ */
+function scrollByFinger(term: Emulator, screen: Element, rowsOfStep: () => number, send: (steps: () => void) => void) {
+  /** Steps in between go together, for the program then draws once for all of them. */
+  const PAUSE = 40;
+  let [moved, x, y] = [0, 0, 0];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tell = () => {
+    timer = undefined;
+    const row = term.dimensions?.css.cell.height;
+    const steps = row ? Math.trunc(moved / (row * rowsOfStep())) : 0;
+    if (!steps) return;
+    moved -= steps * row! * rowsOfStep();
+    const step = { bubbles: true, cancelable: true, clientX: x, clientY: y, deltaMode: WheelEvent.DOM_DELTA_LINE, deltaY: Math.sign(steps) };
+    send(() => {
+      for (let i = 0; i < Math.abs(steps); i++) screen.dispatchEvent(new WheelEvent("wheel", step));
+    });
+    timer = setTimeout(tell, PAUSE);
+  };
+  // Ahead of the emulator, which would tell its own.
+  term.element!.addEventListener("-xterm-gesturestart", () => (moved = 0), true);
+  term.element!.addEventListener("-xterm-gesturechange", (e) => {
+    if (term.modes.mouseTrackingMode === "none" || term.modes.mouseTrackingMode === "x10") return;
+    e.stopPropagation();
+    const { translationY, clientX, clientY } = e as MouseEvent & { translationY: number };
+    if (clientX !== undefined) [x, y] = [clientX, clientY]; // gliding, it has no place
+    moved -= translationY;
+    if (!timer) tell();
+  }, true);
+  return () => clearTimeout(timer);
+}
+
+export default function LiveTerminal({ address, rowsOfStep, shown, handle, onFail }: {
   address: string;
+  /** How far the program scrolls for one step of the wheel. */
+  rowsOfStep: number;
   /** Behind another tab it needs no connection. */
   shown: boolean;
   handle: React.Ref<LiveHandle>;
@@ -85,6 +122,8 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
   const [sending, setSending] = useState<{ error?: string } | null>(null);
   const fail = useRef(onFail);
   fail.current = onFail;
+  const rows = useRef(rowsOfStep);
+  rows.current = rowsOfStep;
   const latest = useRef(look);
   latest.current = look;
 
@@ -152,7 +191,18 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
     place.addEventListener("paste", paste, true);
     const screen = term.element!.querySelector(".xterm-screen")!;
     screen.addEventListener(TAP, (e) => clickOn(term, screen, e as MouseEvent));
-    term.onData((data) => isTyping(data) && live.current?.link?.type(data));
+    let together: string | null = null;
+    term.onData((data) => {
+      if (!isTyping(data)) return;
+      if (together === null) live.current?.link?.type(data);
+      else together += data;
+    });
+    const stopScrolling = scrollByFinger(term, screen, () => rows.current, (steps) => {
+      together = "";
+      steps();
+      if (together) live.current?.link?.type(together);
+      together = null;
+    });
 
     /** A cell at the chosen size. Measured only there: rounded to whole pixels, others would give another number of columns each time. */
     let cell: { width: number; height: number; of: string } | null = null;
@@ -187,6 +237,7 @@ export default function LiveTerminal({ address, shown, handle, onFail }: {
     watcher.observe(box.current!);
     return () => {
       watcher.disconnect();
+      stopScrolling();
       place.removeEventListener("paste", paste, true);
       live.current = null;
       placed.dispose();

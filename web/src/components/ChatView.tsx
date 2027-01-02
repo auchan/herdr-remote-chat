@@ -209,7 +209,7 @@ export function ChatView({ terminal, pane, onShowList }: { terminal: Terminal; p
 
       {showScreen && live ?
         <Suspense fallback={<p className="flex-1 p-6 text-sm text-faint">{w.connecting}</p>}>
-          <LiveTerminal key={address} address={address} shown={shown} handle={typing} onFail={() => showAsText(address)} />
+          <LiveTerminal key={address} address={address} rowsOfStep={agent === "claude-code" ? 3 : 1} shown={shown} handle={typing} onFail={() => showAsText(address)} />
         </Suspense>
       : showScreen ? <ScreenView key={address} text={chat.screen?.text ?? null} />
       : starting || (fresh && nothing) ? <NewChat agent={agent!} terminal={terminal} starting={starting !== undefined} />
